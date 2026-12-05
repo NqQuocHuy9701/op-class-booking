@@ -1,0 +1,5 @@
+{
+  "functions": {
+    "vercel_app.py": {"includeFiles": "dist/**"}
+  }
+}

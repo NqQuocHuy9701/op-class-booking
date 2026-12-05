@@ -1,0 +1,447 @@
+const form = document.querySelector('#booking')
+const fields = form.elements
+const get = (id) => document.getElementById(id)
+const statusLabels = {new: 'New', confirmed: 'Xác nhận phỏng vấn', cancelled: 'Hủy', false: 'False'}
+const timeZone = 'Asia/Ho_Chi_Minh'
+const today = new Intl.DateTimeFormat('sv-SE', {timeZone}).format(new Date())
+const dayFormat = new Intl.DateTimeFormat('vi-VN', {weekday: 'long', timeZone})
+const dateFormat = new Intl.DateTimeFormat('vi-VN', {dateStyle: 'short', timeZone})
+let offset = 0
+let selection = null
+let bookings = []
+let schedule = []
+let role = null
+let sessionRevision = 0
+
+async function api(path, body) {
+  const options = body === undefined ? {} : {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
+  }
+  const response = await fetch('/api/' + path, options)
+  const data = await response.json()
+  if (!response.ok) {
+    if (response.status === 401 && path !== 'login') showRole(null)
+    throw new Error(data.error)
+  }
+  return data
+}
+
+function announce(text, error = false) {
+  get('message').textContent = text
+  get('message').classList.toggle('error', error)
+}
+
+function time(minutes) {
+  return [Math.floor(minutes / 60), minutes % 60].map(value => String(value).padStart(2, '0')).join(':')
+}
+
+function dateAt(index) {
+  const day = new Date(today + 'T12:00:00+07:00')
+  day.setUTCDate(day.getUTCDate() + index)
+  return day
+}
+
+function slotText(slot) {
+  return time(slot.start) + '–' + time(slot.end) + ' · ' + dateFormat.format(new Date(slot.date + 'T12:00:00+07:00'))
+}
+
+function bookingStatus(booking) {
+  return booking.status ?? 'new'
+}
+
+function statusBadge(booking) {
+  const badge = document.createElement('span')
+  badge.className = 'status'
+  badge.dataset.status = bookingStatus(booking)
+  badge.textContent = statusLabels[badge.dataset.status]
+  return badge
+}
+
+function appendCancelReason(container, booking) {
+  if (bookingStatus(booking) !== 'cancelled' || !booking.cancelReason) return
+  const reason = document.createElement('span')
+  reason.className = 'cancel-reason'
+  reason.textContent = 'Lý do hủy: ' + booking.cancelReason
+  container.append(reason)
+}
+
+function canBook(slot) {
+  return slot?.remaining > 0 && new Date(slot.date + 'T' + time(slot.start) + ':00+07:00') > new Date()
+}
+
+function renderHistory(bookings) {
+  get('count').textContent = '(' + bookings.length + ')'
+  const records = get('records')
+  records.replaceChildren()
+  if (!bookings.length) {
+    const p = document.createElement('p')
+    p.textContent = 'Chưa có lịch phỏng vấn.'
+    records.append(p)
+  }
+  for (const saved of [...bookings].reverse()) {
+    const row = document.createElement('article')
+    row.className = 'record'
+    const name = document.createElement('strong')
+    name.textContent = saved.student + ' · ' + saved.phone + ' '
+    name.append(statusBadge(saved))
+    const details = document.createElement('span')
+    details.textContent = slotText(saved) + ' · ' + saved.program + ' · GV ' + saved.teacher + ' · ' + saved.duration + ' phút'
+    row.append(name, details)
+    if (saved.note) {
+      const note = document.createElement('span')
+      note.textContent = saved.note
+      row.append(note)
+    }
+    appendCancelReason(row, saved)
+    records.append(row)
+  }
+}
+
+function renderOperations(bookings) {
+  const filter = get('status-filter').value
+  const records = get('operations-records')
+  const shown = [...bookings].reverse().filter(booking => !filter || bookingStatus(booking) === filter)
+  records.replaceChildren()
+  get('operations-count').textContent = '(' + shown.length + ')'
+  if (!shown.length) {
+    const empty = document.createElement('p')
+    empty.textContent = filter ? 'Không có lịch nào ở trạng thái này.' : 'Sale chưa đặt lịch phỏng vấn nào.'
+    records.append(empty)
+  }
+  for (const booking of shown) {
+    const row = document.createElement('article')
+    row.className = 'record operations-row'
+    const info = document.createElement('div')
+    info.className = 'record-info'
+    const name = document.createElement('strong')
+    name.textContent = booking.student + ' · ' + booking.phone + ' '
+    name.append(statusBadge(booking))
+    const details = document.createElement('span')
+    details.textContent = slotText(booking) + ' · ' + booking.program + ' · GV ' + booking.teacher
+    info.append(name, details)
+    if (booking.note) {
+      const note = document.createElement('span')
+      note.textContent = 'Ghi chú: ' + booking.note
+      info.append(note)
+    }
+    appendCancelReason(info, booking)
+    row.append(info)
+    if (bookingStatus(booking) === 'new') {
+      const editor = document.createElement('form')
+      const label = document.createElement('label')
+      label.textContent = 'Chuyển trạng thái'
+      const select = document.createElement('select')
+      select.required = true
+      select.setAttribute('aria-label', 'Chuyển trạng thái lịch của ' + booking.student)
+      select.append(new Option('Chọn trạng thái', ''))
+      for (const status of ['confirmed', 'cancelled', 'false']) {
+        select.append(new Option(statusLabels[status], status))
+      }
+      label.append(select)
+      const reasonLabel = document.createElement('label')
+      reasonLabel.textContent = 'Lý do hủy'
+      reasonLabel.hidden = true
+      const reason = document.createElement('textarea')
+      reason.rows = 2
+      reason.maxLength = 500
+      reason.disabled = true
+      reasonLabel.append(reason)
+      select.addEventListener('change', () => {
+        const cancelling = select.value === 'cancelled'
+        reasonLabel.hidden = !cancelling
+        reason.disabled = !cancelling
+        reason.required = cancelling
+        reason.setCustomValidity('')
+      })
+      reason.addEventListener('input', () => reason.setCustomValidity(''))
+      const save = document.createElement('button')
+      save.type = 'submit'
+      save.className = 'primary'
+      save.textContent = 'Cập nhật'
+      editor.append(label, reasonLabel, save)
+      editor.addEventListener('submit', async (event) => {
+        event.preventDefault()
+        const status = select.value
+        if (!['confirmed', 'cancelled', 'false'].includes(status)) return
+        const cancelReason = reason.value.trim()
+        if (status === 'cancelled' && !cancelReason) {
+          reason.setCustomValidity('Vui lòng nhập lý do hủy.')
+          reason.reportValidity()
+          return
+        }
+        save.disabled = true
+        const message = get('operations-message')
+        try {
+          await api('bookings/status', {id: booking.id, status, cancelReason})
+          message.textContent = 'Đã cập nhật lịch của ' + booking.student + ' sang ' + statusLabels[status] + '.'
+          message.classList.remove('error')
+          await loadBookings()
+          get('status-filter').focus()
+        } catch (error) {
+          message.textContent = error.message
+          message.classList.add('error')
+        } finally {
+          save.disabled = false
+        }
+      })
+      row.append(editor)
+    }
+    records.append(row)
+  }
+}
+
+function renderView() {
+  const hash = role === 'operations' ? '#van-hanh' : role === 'sale' ? '#sale' : '#dang-nhap'
+  if (location.hash !== hash) history.replaceState(null, '', hash)
+  get('operations-view').hidden = role !== 'operations'
+  get('sale-view').hidden = role !== 'sale'
+  get('login-view').hidden = Boolean(role)
+  get('account').hidden = !role
+  get('role-label').textContent = role === 'operations' ? 'CTV Vận hành' : 'Sale'
+}
+
+function showRole(nextRole, canIssueCodes = false) {
+  sessionRevision++
+  role = nextRole
+  bookings = []
+  schedule = []
+  selection = null
+  offset = 0
+  form.reset()
+  fields.student.setCustomValidity('')
+  fields.phone.setCustomValidity('')
+  get('status-filter').value = ''
+  get('codes-view').hidden = !canIssueCodes
+  get('issue-code').reset()
+  get('code-message').textContent = ''
+  get('operations-message').textContent = ''
+  announce('')
+  get('records').replaceChildren()
+  get('operations-records').replaceChildren()
+  renderView()
+  refresh()
+}
+
+async function loadBookings() {
+  if (!role) return
+  const revision = sessionRevision
+  try {
+    const [result, slots] = await Promise.all([
+      api('bookings'), role === 'sale' ? api('slots') : Promise.resolve([])
+    ])
+    if (revision !== sessionRevision) return
+    bookings = result
+    schedule = slots
+    refresh()
+  } catch (error) {
+    if (revision !== sessionRevision) return
+    if (role === 'sale') announce(error.message, true)
+    else get('operations-message').textContent = error.message
+  }
+}
+
+function renderSchedule() {
+  const extra = [...new Set(schedule.map(slot => slot.end - slot.start))]
+    .filter(duration => duration !== 20 && duration !== 30).sort((a, b) => a - b)
+  const durations = ['', '20', '30', ...extra.map(String)]
+  const durationSelect = fields.duration
+  if (durations.join() !== Array.from(durationSelect.options, option => option.value).join()) {
+    const selected = durationSelect.value
+    durationSelect.replaceChildren(new Option('Chọn thời lượng', ''),
+      ...durations.slice(1).map(value => new Option(value + ' phút', value)))
+    durationSelect.value = durations.includes(selected) ? selected : ''
+  }
+  const ready = Boolean(fields.program.value && fields.teacher.value && durationSelect.value)
+  const duration = Number(durationSelect.value)
+  const matching = schedule.filter(slot => slot.end - slot.start === duration)
+  if (selection && !canBook(matching.find(slot => slot.date === selection.date && slot.start === selection.start))) selection = null
+  get('hint').hidden = ready && Boolean(matching.length)
+  get('schedule').hidden = !get('hint').hidden
+  get('hint').textContent = !schedule.length ? 'Chưa có dữ liệu lịch đăng ký của giáo viên.'
+    : ready ? 'Chưa có ca đăng ký cho thời lượng này.' : 'Chọn chương trình, giáo viên và thời lượng để xem khung giờ.'
+  get('selection').textContent = selection ? slotText(selection) : 'Chưa chọn khung giờ'
+  if (get('schedule').hidden) return
+
+  const days = [0, 1, 2].map(index => dateAt(offset + index))
+  const dayKeys = days.map(day => day.toISOString().slice(0, 10))
+  const shown = matching.filter(slot => dayKeys.includes(slot.date))
+  get('previous').disabled = offset === 0
+  get('next').disabled = !matching.some(slot => slot.date > dayKeys[2])
+  const heading = document.createElement('tr')
+  const hourHeading = document.createElement('th')
+  hourHeading.scope = 'col'
+  hourHeading.textContent = 'Giờ'
+  heading.append(hourHeading)
+  for (const day of days) {
+    const th = document.createElement('th')
+    th.scope = 'col'
+    th.textContent = dayFormat.format(day)
+    const date = document.createElement('small')
+    date.textContent = dateFormat.format(day)
+    th.append(date)
+    heading.append(th)
+  }
+  get('dates').replaceChildren(heading)
+
+  const rows = document.createDocumentFragment()
+  const starts = [...new Set(shown.map(slot => slot.start))].sort((a, b) => a - b)
+  if (!starts.length) {
+    const row = document.createElement('tr')
+    const cell = document.createElement('td')
+    cell.colSpan = 4
+    cell.textContent = 'Chưa có ca đăng ký trong ba ngày này.'
+    row.append(cell)
+    rows.append(row)
+  }
+  for (const start of starts) {
+    const row = document.createElement('tr')
+    const label = document.createElement('th')
+    label.scope = 'row'
+    label.textContent = time(start) + '–' + time(start + duration)
+    row.append(label)
+    for (const date of dayKeys) {
+      const entry = shown.find(slot => slot.date === date && slot.start === start)
+      const slot = {date, start, end: start + duration, teacher: fields.teacher.value}
+      const cell = document.createElement('td')
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.disabled = !canBook(entry)
+      button.textContent = button.disabled ? '–' : '✓'
+      button.setAttribute('aria-label', slotText(slot) + (button.disabled ? ', không đặt được' : ', còn chỗ'))
+      button.setAttribute('aria-pressed', String(selection?.date === date && selection.start === start))
+      button.addEventListener('click', () => {
+        selection = slot
+        get('selection').textContent = slotText(slot)
+        get('slots').querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed', 'false')
+        button.setAttribute('aria-pressed', 'true')
+        announce('')
+      })
+      cell.append(button)
+      row.append(cell)
+    }
+    rows.append(row)
+  }
+  get('slots').replaceChildren(rows)
+}
+
+function refresh() {
+  if (role === 'sale') {
+    renderSchedule()
+    renderHistory(bookings.filter(booking => !booking.occupied))
+  }
+  if (role === 'operations') renderOperations(bookings)
+}
+
+for (const field of [fields.program, fields.teacher, fields.duration]) {
+  field.addEventListener('change', () => {
+    selection = null
+    offset = 0
+    announce('')
+    refresh()
+  })
+}
+for (const [id, step] of [['previous', -3], ['next', 3]]) {
+  get(id).addEventListener('click', () => {
+    offset += step
+    refresh()
+  })
+}
+
+fields.student.addEventListener('input', () => fields.student.setCustomValidity(''))
+fields.phone.addEventListener('input', () => fields.phone.setCustomValidity(''))
+
+form.addEventListener('submit', async (event) => {
+  event.preventDefault()
+  if (role !== 'sale') return
+  const student = fields.student.value.trim()
+  const phone = fields.phone.value.trim().replace(/[ .()-]/g, '')
+  fields.student.setCustomValidity(student ? '' : 'Nhập họ và tên học sinh.')
+  fields.phone.setCustomValidity(/^(?:0|\+84)\d{9}$/.test(phone) ? '' : 'Nhập số điện thoại Việt Nam bắt đầu bằng 0 hoặc +84.')
+  if (!form.reportValidity()) return
+  if (!selection) {
+    announce('Chọn ngày và khung giờ phỏng vấn trước khi đặt lịch.', true)
+    get('slots').querySelector('button:not(:disabled)')?.focus()
+    return
+  }
+
+  const booking = {...selection, student, phone, program: fields.program.value, duration: Number(fields.duration.value), note: fields.note.value.trim()}
+  const submit = form.querySelector('[type=submit]')
+  submit.disabled = true
+  try {
+    await api('bookings', booking)
+    selection = null
+    fields.student.value = ''
+    fields.phone.value = ''
+    fields.note.value = ''
+    announce('Đặt lịch thành công. ' + student + ' · ' + slotText(booking))
+  } catch (error) {
+    announce(error.message, true)
+  } finally {
+    await loadBookings()
+    submit.disabled = false
+  }
+})
+
+const login = get('login')
+login.addEventListener('change', (event) => {
+  if (event.target.name === 'role') get('login-message').textContent = ''
+})
+login.addEventListener('submit', async (event) => {
+  event.preventDefault()
+  const submit = login.querySelector('[type=submit]')
+  const message = get('login-message')
+  message.classList.add('error')
+  message.textContent = ''
+  submit.disabled = true
+  try {
+    const session = await api('login', {code: login.elements.code.value, role: login.elements.role.value})
+    login.reset()
+    showRole(session.role, session.canIssueCodes)
+    await loadBookings()
+  } catch (error) {
+    message.textContent = error.message
+  } finally {
+    submit.disabled = false
+  }
+})
+
+const issueCode = get('issue-code')
+issueCode.addEventListener('submit', async (event) => {
+  event.preventDefault()
+  const button = issueCode.querySelector('[type=submit]')
+  const message = get('code-message')
+  const code = issueCode.elements.code.value.trim()
+  button.disabled = true
+  try {
+    await api('operations/codes', {code})
+    issueCode.reset()
+    message.classList.remove('error')
+    message.textContent = 'Đã cấp mã. CTV nhập ' + code + 'ctvvh để đăng nhập.'
+  } catch (error) {
+    message.classList.add('error')
+    message.textContent = error.message
+  } finally {
+    button.disabled = false
+  }
+})
+
+get('logout').addEventListener('click', async () => {
+  try {
+    await api('logout', {})
+    showRole(null)
+    login.elements.code.focus()
+  } catch (error) {
+    const message = role === 'sale' ? get('message') : get('operations-message')
+    message.textContent = error.message
+  }
+})
+
+window.addEventListener('hashchange', renderView)
+window.addEventListener('focus', loadBookings)
+get('status-filter').addEventListener('change', refresh)
+api('session').then(session => {
+  showRole(session.role, session.canIssueCodes)
+  return loadBookings()
+}).catch(() => {
+  get('login-message').textContent = 'Không thể kết nối máy chủ local.'
+})

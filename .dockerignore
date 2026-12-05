@@ -1,0 +1,6 @@
+**
+!Dockerfile
+!server.py
+!supabase_db.py
+!dist/
+!dist/**

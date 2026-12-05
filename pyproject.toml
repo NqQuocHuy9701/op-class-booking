@@ -1,0 +1,8 @@
+[project]
+name = "lich-phong-van"
+version = "1.0.0"
+requires-python = ">=3.12"
+dependencies = ["cryptography>=45,<51"]
+
+[tool.vercel]
+entrypoint = "vercel_app:app"

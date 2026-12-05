@@ -1,0 +1,9 @@
+bookings.sqlite3*
+__pycache__/
+teacher-schedule.json
+teacher-schedule.tmp
+.env*
+.vercel/
+.openai/
+.python-version
+.venv/

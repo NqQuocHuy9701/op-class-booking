@@ -1,0 +1,362 @@
+import hmac
+import hashlib
+import json
+import os
+import re
+import secrets
+import sqlite3
+import time
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
+from http.cookies import CookieError, SimpleCookie
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Lock
+from urllib.parse import urlsplit
+from supabase_db import SupabaseDB, SupabaseError
+
+ROOT = Path(__file__).resolve().parent
+DB = ROOT / "bookings.sqlite3"
+SCHEDULE = ROOT / "teacher-schedule.json"
+SUPABASE = None
+HOST = os.environ.get("BOOKING_HOST", "127.0.0.1")
+HOSTED = HOST == "0.0.0.0"
+VN = timezone(timedelta(hours=7))
+SESSION_AGE = 8 * 60 * 60
+CODES = {
+    "sale": os.environ.get("BOOKING_SALE_CODE", "SALE-DEMO"),
+    "operations": os.environ.get("BOOKING_CTV_CODE", "CTV-DEMO"),
+}
+SUPABASE_ADMIN_CODE = os.environ.get("BOOKING_CTV_CODE", "").strip()
+SESSIONS = {}
+SESSION_LOCK = Lock()
+STATUSES = {"confirmed", "cancelled", "false"}
+CTV_SUFFIX = "ctvvh"
+
+
+def normalize_code(code):
+    return re.sub(r"\s+", "", code).casefold()
+
+
+def code_key(code):
+    return hashlib.sha256(normalize_code(code).encode()).hexdigest()
+
+
+def valid_code(code):
+    return isinstance(code, str) and len(code) <= 128 and bool(normalize_code(code))
+
+
+def operations_admin():
+    code = SUPABASE_ADMIN_CODE if SUPABASE else CODES["operations"]
+    return code_key(code) if code else None
+
+
+def read_schedule():
+    try:
+        return json.loads(SCHEDULE.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return []
+
+
+def bookings_in_slot(db, slot):
+    rows = db.execute(
+        "SELECT payload FROM bookings WHERE day = ? AND teacher = 'VN' AND starts = ? AND ends = ?",
+        (slot["date"], slot["start"], slot["end"]),
+    )
+    return sum(json.loads(payload)["status"] != "cancelled" for (payload,) in rows)
+
+
+def registered_teachers(slot):
+    return slot["registered"] if "registered" in slot else len(slot["teachers"])
+
+
+def remaining_places(db, slot):
+    return max(0, registered_teachers(slot) - 1 - bookings_in_slot(db, slot))
+
+
+class Handler(SimpleHTTPRequestHandler):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, directory=str(ROOT / "dist"), **kwargs)
+
+    def end_headers(self):
+        self.send_header("Cache-Control", "no-store")
+        super().end_headers()
+
+    def reply(self, status, data, cookie=None):
+        body = json.dumps(data, ensure_ascii=False).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def session_token(self):
+        try:
+            cookies = SimpleCookie(self.headers.get("Cookie", ""))
+            return cookies["booking_session"].value if "booking_session" in cookies else ""
+        except CookieError:
+            return ""
+
+    def session(self):
+        with SESSION_LOCK:
+            session = SESSIONS.get(self.session_token())
+            return session if session and session[1] > time.monotonic() else None
+
+    def session_cookie(self, token, age):
+        secure = "; Secure" if HOSTED else ""
+        return f"booking_session={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={age}{secure}"
+
+    def create_session(self, role, account):
+        token = secrets.token_urlsafe(32)
+        with SESSION_LOCK:
+            now = time.monotonic()
+            for old in [key for key, session in SESSIONS.items() if session[1] <= now]:
+                del SESSIONS[old]
+            SESSIONS.pop(self.session_token(), None)
+            SESSIONS[token] = (role, now + SESSION_AGE, account)
+        return token
+
+    def clear_session(self):
+        with SESSION_LOCK:
+            SESSIONS.pop(self.session_token(), None)
+
+    def database_error(self, error):
+        if isinstance(error, SupabaseError):
+            if error.code == "42501":
+                return self.reply(403, {"error": "Bạn không có quyền thực hiện thao tác này."})
+            self.log_error("%s", error)
+        return self.reply(503, {"error": "Cơ sở dữ liệu chưa phản hồi. Vui lòng thử lại."})
+
+    def do_GET(self):
+        try:
+            self.get()
+        except (sqlite3.Error, SupabaseError) as error:
+            self.database_error(error)
+
+    def get(self):
+        path = urlsplit(self.path).path
+        if path == "/api/session":
+            session = self.session()
+            return self.reply(200, {"role": session[0] if session else None,
+                                    "canIssueCodes": bool(session and session[2] == operations_admin())})
+        if path == "/api/slots":
+            session = self.session()
+            if not session or session[0] != "sale":
+                return self.reply(403 if session else 401, {"error": "Bạn không có quyền xem khung giờ đặt lịch."})
+            if SUPABASE:
+                return self.reply(200, SUPABASE.call("list_slots", p_actor=session[2]))
+            now = datetime.now(VN)
+            slots = []
+            with closing(sqlite3.connect(DB)) as db:
+                for slot in read_schedule():
+                    if slot["date"] < now.date().isoformat():
+                        continue
+                    starts_at = datetime.fromisoformat(slot["date"]).replace(tzinfo=VN) + timedelta(minutes=slot["start"])
+                    registered = registered_teachers(slot)
+                    remaining = remaining_places(db, slot) if starts_at > now else 0
+                    slots.append(dict(date=slot["date"], start=slot["start"], end=slot["end"],
+                                      registered=registered, remaining=remaining))
+            return self.reply(200, slots)
+        if path == "/api/bookings":
+            session = self.session()
+            if not session:
+                return self.reply(401, {"error": "Vui lòng đăng nhập."})
+            if SUPABASE:
+                return self.reply(200, SUPABASE.call("list", p_actor=session[2]))
+            with closing(sqlite3.connect(DB)) as db:
+                rows = db.execute("SELECT payload FROM bookings ORDER BY rowid").fetchall()
+            bookings = []
+            for (payload,) in rows:
+                booking = json.loads(payload)
+                owner = booking.pop("owner", code_key(CODES["sale"]))
+                booking.pop("assignedTeacher", None)
+                if session[0] == "sale" and session[2] != owner:
+                    booking = {field: booking[field] for field in ("date", "start", "end", "teacher")}
+                    booking["occupied"] = True
+                bookings.append(booking)
+            return self.reply(200, bookings)
+        if path not in {"/", "/index.html", "/style.css", "/booking.js"}:
+            return self.send_error(404)
+        super().do_GET()
+
+    def do_HEAD(self):
+        if urlsplit(self.path).path not in {"/", "/index.html", "/style.css", "/booking.js"}:
+            return self.send_error(404)
+        super().do_HEAD()
+
+    def do_POST(self):
+        try:
+            self.post()
+        except (sqlite3.Error, SupabaseError) as error:
+            self.database_error(error)
+
+    def post(self):
+        path = urlsplit(self.path).path
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 4096 or self.headers.get_content_type() != "application/json":
+                raise ValueError()
+            body = json.loads(self.rfile.read(length))
+            if not isinstance(body, dict):
+                raise ValueError()
+        except (ValueError, UnicodeError):
+            return self.reply(400, {"error": "Dữ liệu không hợp lệ."})
+
+        if path == "/api/login":
+            code = body.get("code")
+            login_role = body.get("role")
+            if login_role not in ("sale", "operations") or not valid_code(code):
+                return self.reply(400, {"error": "Vui lòng nhập Namecode riêng của bạn."})
+            normalized = normalize_code(code)
+            if login_role == "operations":
+                if not normalized.endswith(CTV_SUFFIX) or normalized == CTV_SUFFIX:
+                    return self.reply(400, {"error": f"Nhập Namecode CTV và nối {CTV_SUFFIX} ở cuối."})
+                normalized = normalized.removesuffix(CTV_SUFFIX)
+            account = code_key(normalized)
+            if SUPABASE:
+                accepted = SUPABASE.call("login", p_code=account, p_role=login_role)
+            else:
+                with closing(sqlite3.connect(DB)) as db, db:
+                    if login_role == "sale":
+                        db.execute("INSERT OR IGNORE INTO accounts (code, role) VALUES (?, 'sale')", (account,))
+                    row = db.execute("SELECT role FROM accounts WHERE code = ?", (account,)).fetchone()
+                accepted = row is not None and row[0] == login_role
+            if not accepted:
+                return self.reply(403, {"error": "Namecode này không có quyền vào mục đã chọn."})
+            token = self.create_session(login_role, account)
+            return self.reply(200, {"role": login_role, "canIssueCodes": account == operations_admin()},
+                              self.session_cookie(token, SESSION_AGE))
+        if path == "/api/logout":
+            self.clear_session()
+            return self.reply(200, {}, self.session_cookie("", 0))
+        if path == "/api/operations/codes":
+            session = self.session()
+            admin = operations_admin()
+            if not session or not admin or not hmac.compare_digest(session[2], admin):
+                return self.reply(403, {"error": "Bạn không có quyền cấp Namecode CTV."})
+            code = body.get("code")
+            if not valid_code(code) or len(code.strip()) + len(CTV_SUFFIX) > 128:
+                return self.reply(400, {"error": "Vui lòng nhập Namecode riêng cho CTV."})
+            if SUPABASE:
+                inserted = SUPABASE.call("issue_code", p_admin=session[2], p_code=code_key(code))
+            else:
+                with closing(sqlite3.connect(DB)) as db, db:
+                    inserted = db.execute(
+                        "INSERT OR IGNORE INTO accounts (code, role) VALUES (?, 'operations')", (code_key(code),)
+                    ).rowcount
+            if not inserted:
+                return self.reply(409, {"error": "Namecode này đã được sử dụng. Hãy chọn mã khác."})
+            return self.reply(201, {})
+        if path in {"/api/bookings", "/api/bookings/status"}:
+            session = self.session()
+            if not session:
+                return self.reply(401, {"error": "Vui lòng đăng nhập."})
+            expected = "sale" if path == "/api/bookings" else "operations"
+            if session[0] != expected:
+                return self.reply(403, {"error": "Bạn không có quyền thực hiện thao tác này."})
+            return self.create_booking(body, session[2]) if expected == "sale" else self.update_status(body, session[2])
+        return self.reply(404, {"error": "Không tìm thấy."})
+
+    def create_booking(self, body, account):
+        try:
+            student, phone, note = (body[field].strip() for field in ("student", "phone", "note"))
+            date = datetime.strptime(body["date"], "%Y-%m-%d").date()
+            start, duration = body["start"], body["duration"]
+            now = datetime.now(VN)
+            if (not 0 < len(student) <= 100 or len(note) > 500 or
+                    not re.fullmatch(r"(?:0|\+84)[0-9]{9}", phone) or
+                    body["program"] != "Tiếng Anh SGK" or body["teacher"] != "VN" or
+                    type(start) is not int or type(duration) is not int or
+                    not 0 <= start < start + duration < 1440 or date < now.date() or
+                    datetime.combine(date, datetime.min.time(), VN) + timedelta(minutes=start) <= now):
+                raise ValueError()
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return self.reply(400, {"error": "Thông tin học sinh hoặc khung giờ không hợp lệ."})
+
+        booking = dict(id=secrets.token_urlsafe(12), student=student, phone=phone, note=note,
+                       date=date.isoformat(), start=start, end=start + duration, duration=duration,
+                       program=body["program"], teacher=body["teacher"], status="new")
+        if SUPABASE:
+            created = SUPABASE.call("create", p_actor=account, p_booking=booking)
+            if not created:
+                return self.reply(409, {"error": "Khung giờ này không còn giáo viên trống. Hãy chọn giờ khác."})
+            return self.reply(201, created)
+        with closing(sqlite3.connect(DB)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            slot = next((slot for slot in read_schedule() if
+                         (slot["date"], slot["start"], slot["end"]) == (booking["date"], start, booking["end"])), None)
+            available = slot is not None and remaining_places(db, slot) > 0
+            if available:
+                db.execute("INSERT INTO bookings VALUES (?, ?, ?, ?, ?, ?)",
+                           (booking["id"], booking["date"], booking["teacher"], start, booking["end"],
+                            json.dumps(dict(booking, owner=account))))
+        if not available:
+            return self.reply(409, {"error": "Khung giờ này không còn giáo viên trống. Hãy chọn giờ khác."})
+        return self.reply(201, booking)
+
+    def update_status(self, body, account):
+        status, booking_id = body.get("status"), body.get("id")
+        if not isinstance(status, str) or status not in STATUSES or not isinstance(booking_id, str):
+            return self.reply(400, {"error": "Trạng thái hoặc mã lịch không hợp lệ."})
+        reason = body.get("cancelReason")
+        if status == "cancelled" and (not isinstance(reason, str) or not 0 < len(reason.strip()) <= 500):
+            return self.reply(400, {"error": "Vui lòng nhập lý do hủy, tối đa 500 ký tự."})
+        if SUPABASE:
+            updated = SUPABASE.call("update_status", p_actor=account, p_id=booking_id,
+                                    p_status=status, p_reason=reason.strip() if status == "cancelled" else None)
+            if not updated:
+                return self.reply(409, {"error": "Lịch đã được xử lý hoặc không còn tồn tại."})
+            return self.reply(200, updated)
+        updated = None
+        with closing(sqlite3.connect(DB)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT payload FROM bookings WHERE id = ?", (booking_id,)).fetchone()
+            if row:
+                booking = json.loads(row[0])
+                if booking["status"] == "new":
+                    booking["status"] = status
+                    if status == "cancelled":
+                        booking["cancelReason"] = reason.strip()
+                    db.execute("UPDATE bookings SET payload = ? WHERE id = ?", (json.dumps(booking), booking_id))
+                    updated = {key: value for key, value in booking.items() if key not in {"owner", "assignedTeacher"}}
+        if not updated:
+            return self.reply(409, {"error": "Lịch đã được xử lý hoặc không còn tồn tại."})
+        return self.reply(200, updated)
+
+
+def initialize_database():
+    with closing(sqlite3.connect(DB)) as db, db:
+        db.execute("""CREATE TABLE IF NOT EXISTS bookings (
+            id TEXT PRIMARY KEY, day TEXT NOT NULL, teacher TEXT NOT NULL,
+            starts INTEGER NOT NULL, ends INTEGER NOT NULL, payload TEXT NOT NULL
+        )""")
+        db.execute("CREATE TABLE IF NOT EXISTS accounts (code TEXT PRIMARY KEY, role TEXT NOT NULL)")
+        db.executemany("INSERT INTO accounts (code, role) VALUES (?, ?) ON CONFLICT(code) DO UPDATE SET role=excluded.role",
+                       ((code_key(code), role) for role, code in CODES.items()))
+
+
+if __name__ == "__main__":
+    try:
+        SUPABASE = SupabaseDB.from_environment()
+        if HOSTED and not SUPABASE:
+            raise ValueError("Configure Supabase before starting the hosted server.")
+        if SUPABASE:
+            if SUPABASE_ADMIN_CODE:
+                if normalize_code(SUPABASE_ADMIN_CODE) == "ctv-demo" or len(SUPABASE_ADMIN_CODE) > 123:
+                    raise ValueError("Choose a private CTV administrator Namecode of at most 123 characters.")
+                SUPABASE.call("init_admin", p_code=operations_admin())
+            else:
+                SUPABASE.call("login", p_code="0" * 64, p_role="operations")
+        else:
+            normalized_codes = {normalize_code(code) for code in CODES.values()}
+            if len(normalized_codes) != 2 or "" in normalized_codes:
+                raise ValueError("Configure two distinct, non-empty Namecodes.")
+            initialize_database()
+    except (ValueError, SupabaseError) as error:
+        raise SystemExit(str(error)) from None
+    port = int(os.environ.get("BOOKING_PORT") or os.environ.get("PORT") or "8765")
+    database = "Supabase" if SUPABASE else "SQLite"
+    print(f"Booking app: http://{HOST}:{port}/ ({database})", flush=True)
+    ThreadingHTTPServer((HOST, port), Handler).serve_forever()

@@ -1,0 +1,6 @@
+.env*
+bookings.sqlite3*
+teacher-schedule.json
+__pycache__/
+.openai/
+supabase/

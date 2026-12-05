@@ -195,12 +195,12 @@ class Handler(SimpleHTTPRequestHandler):
                     booking["occupied"] = True
                 bookings.append(booking)
             return self.reply(200, bookings)
-        if path not in {"/", "/index.html", "/style.css", "/booking.js"}:
+        if path not in {"/", "/index.html", "/style.css", "/booking.js", "/vuihoc-logo.png"}:
             return self.send_error(404)
         super().do_GET()
 
     def do_HEAD(self):
-        if urlsplit(self.path).path not in {"/", "/index.html", "/style.css", "/booking.js"}:
+        if urlsplit(self.path).path not in {"/", "/index.html", "/style.css", "/booking.js", "/vuihoc-logo.png"}:
             return self.send_error(404)
         super().do_HEAD()
 

@@ -413,13 +413,12 @@ main{padding-block:36px 56px}.intro{margin-bottom:26px}h1{font-size:clamp(2rem,5
   align-items: center;
   padding-right: 26px;
   border-right: 1px solid #c9d7e9;
-  color: #0875ed;
-  font-size: clamp(1.6rem, 3vw, 2.1rem);
-  font-weight: 900;
-  letter-spacing: -.075em;
-  line-height: 1.1;
 }
-.sale-wordmark span:last-child { color: #e84a00; }
+.sale-wordmark img {
+  display: block;
+  width: clamp(116px, 10vw, 150px);
+  height: auto;
+}
 .sale-nav-label {
   display: flex;
   align-items: center;

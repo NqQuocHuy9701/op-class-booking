@@ -146,12 +146,20 @@ class Handler(SimpleHTTPRequestHandler):
             session = self.session()
             return self.reply(200, {"role": session[0] if session else None,
                                     "canIssueCodes": bool(session and session[2] == operations_admin())})
-        if path == "/api/slots":
+        if path in {"/api/slots", "/api/operations/slots"}:
+            operations = path == "/api/operations/slots"
+            expected = "operations" if operations else "sale"
             session = self.session()
-            if not session or session[0] != "sale":
+            if not session or session[0] != expected:
                 return self.reply(403 if session else 401, {"error": "Bạn không có quyền xem khung giờ đặt lịch."})
             if SUPABASE:
-                return self.reply(200, SUPABASE.call("list_slots", p_actor=session[2]))
+                try:
+                    action = "operations_slots" if operations else "list_slots"
+                    return self.reply(200, SUPABASE.call(action, p_actor=session[2]))
+                except SupabaseError as error:
+                    if operations and error.code == "PGRST202":
+                        return self.reply(503, {"error": "Cần chạy SQL 20261205000004_ctv_slot_capacity.sql trong Supabase để mở lịch giáo viên."})
+                    raise
             now = datetime.now(VN)
             slots = []
             with closing(sqlite3.connect(DB)) as db:
@@ -160,9 +168,14 @@ class Handler(SimpleHTTPRequestHandler):
                         continue
                     starts_at = datetime.fromisoformat(slot["date"]).replace(tzinfo=VN) + timedelta(minutes=slot["start"])
                     registered = registered_teachers(slot)
-                    remaining = remaining_places(db, slot) if starts_at > now else 0
-                    slots.append(dict(date=slot["date"], start=slot["start"], end=slot["end"],
-                                      registered=registered, remaining=remaining))
+                    closed = starts_at <= now
+                    capacity = max(0, registered - 1)
+                    booked = bookings_in_slot(db, slot) if operations or not closed else 0
+                    entry = dict(date=slot["date"], start=slot["start"], end=slot["end"],
+                                 registered=registered, remaining=0 if closed else max(0, capacity - booked))
+                    if operations:
+                        entry.update(capacity=capacity, booked=booked, closed=closed)
+                    slots.append(entry)
             return self.reply(200, slots)
         if path == "/api/bookings":
             session = self.session()

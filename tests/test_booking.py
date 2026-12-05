@@ -66,6 +66,22 @@ class BookingFlow(unittest.TestCase):
         self.assertEqual(self.book("Review note")[0], 201)
         self.assertEqual(self.book("Another note")[0], 409)
 
+    def test_ctv_capacity_view_counts_bookings_and_released_places(self):
+        route = "operations/slots"
+        self.assertEqual(self.request(route)[0], 401)
+        self.assertEqual(self.request(route, cookie=self.sale)[0], 403)
+        status, rows, _ = self.request(route, cookie=self.ctv)
+        self.assertEqual(status, 200)
+        slot = rows[0]
+        self.assertEqual((slot["registered"], slot["capacity"], slot["booked"], slot["remaining"], slot["closed"]),
+                         (2, 1, 0, 1, False))
+        _, booking, _ = self.book("Review note")
+        full = self.request(route, cookie=self.ctv)[1][0]
+        self.assertEqual((full["booked"], full["remaining"]), (1, 0))
+        self.assertEqual(self.update(booking, "cancelled", "Changed schedule")[0], 200)
+        reopened = self.request(route, cookie=self.ctv)[1][0]
+        self.assertEqual((reopened["booked"], reopened["remaining"]), (0, 1))
+
     def test_confirmed_to_false_and_followup_statuses(self):
         _, booking, _ = self.book("Review note")
         self.assertEqual(self.update(booking, "confirmed", cookie=self.sale)[0], 403)

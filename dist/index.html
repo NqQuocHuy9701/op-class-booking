@@ -56,13 +56,33 @@
  </div>
  <div id="operations-view" hidden>
    <div class="intro"><h1>CTV Vận hành</h1><p>Xử lý lịch phỏng vấn do sale đã đặt.</p></div>
-   <section class="card">
+   <nav class="operations-tabs" aria-label="Màn hình CTV">
+     <a id="operations-bookings-link" href="#van-hanh" class="nav">Lịch phỏng vấn</a>
+     <a id="operations-capacity-link" href="#van-hanh-ca" class="nav">Ca giáo viên đăng ký</a>
+   </nav>
+   <section class="card" id="operations-bookings">
      <div class="operations-heading">
        <h2>Lịch phỏng vấn <span id="operations-count"></span></h2>
        <label>Trạng thái <select id="status-filter"><option value="">Tất cả</option><option value="new">New</option><option value="confirmed">Xác nhận phỏng vấn</option><option value="cancelled">Hủy</option><option value="false">False</option><option value="result_ready">Đã có kết quả</option></select></label>
      </div>
      <p class="message" role="status" id="operations-message"></p>
      <div id="operations-records"></div>
+   </section>
+   <section class="card" id="operations-capacity" hidden>
+     <div class="operations-heading">
+       <h2>Ca giáo viên đăng ký</h2>
+       <div class="capacity-controls">
+         <label>Ngày phỏng vấn <select id="capacity-day"><option value="">Tất cả ngày</option></select></label>
+         <button id="capacity-refresh" class="primary" type="button">Làm mới</button>
+       </div>
+     </div>
+     <p class="message" id="capacity-message" role="status"></p>
+     <div class="grid capacity-grid" id="capacity-grid" hidden tabindex="0" aria-label="Số lượt đặt theo ca giáo viên">
+       <table>
+         <thead><tr><th scope="col">Ngày</th><th scope="col">Khung giờ</th><th scope="col">GV đăng ký</th><th scope="col">Lượt mở</th><th scope="col">Đang giữ chỗ</th><th scope="col">Lượt còn</th><th scope="col">Trạng thái</th></tr></thead>
+         <tbody id="capacity-rows"></tbody>
+       </table>
+     </div>
    </section>
  </div>
 </main>

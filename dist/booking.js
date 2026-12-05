@@ -12,6 +12,9 @@ let offset = 0
 let selection = null
 let bookings = []
 let schedule = []
+let capacitySlots = []
+let capacityDeltas = new Map()
+let capacityRequest = null
 let role = null
 let sessionRevision = 0
 
@@ -219,13 +222,22 @@ function renderOperations(bookings) {
 }
 
 function renderView() {
-  const hash = role === 'operations' ? '#van-hanh' : role === 'sale' ? '#sale' : '#dang-nhap'
+  const showCapacity = role === 'operations' && location.hash === '#van-hanh-ca'
+  const hash = role === 'operations' ? (showCapacity ? '#van-hanh-ca' : '#van-hanh')
+    : role === 'sale' ? '#sale' : '#dang-nhap'
   if (location.hash !== hash) history.replaceState(null, '', hash)
   get('operations-view').hidden = role !== 'operations'
+  get('operations-bookings').hidden = showCapacity
+  get('operations-capacity').hidden = !showCapacity
+  const activeLink = get(showCapacity ? 'operations-capacity-link' : 'operations-bookings-link')
+  const inactiveLink = get(showCapacity ? 'operations-bookings-link' : 'operations-capacity-link')
+  activeLink.setAttribute('aria-current', 'page')
+  inactiveLink.removeAttribute('aria-current')
   get('sale-view').hidden = role !== 'sale'
   get('login-view').hidden = Boolean(role)
   get('account').hidden = !role
   get('role-label').textContent = role === 'operations' ? 'CTV Vận hành' : 'Sale'
+  if (showCapacity) loadCapacity()
 }
 
 function showRole(nextRole) {
@@ -233,6 +245,9 @@ function showRole(nextRole) {
   role = nextRole
   bookings = []
   schedule = []
+  capacitySlots = []
+  capacityDeltas = new Map()
+  capacityRequest = null
   selection = null
   offset = 0
   form.reset()
@@ -244,8 +259,96 @@ function showRole(nextRole) {
   announce('')
   get('records').replaceChildren()
   get('operations-records').replaceChildren()
+  get('capacity-day').replaceChildren(new Option('Tất cả ngày', ''))
+  get('capacity-rows').replaceChildren()
+  get('capacity-grid').hidden = true
+  get('capacity-message').textContent = ''
+  get('capacity-refresh').disabled = false
   renderView()
   refresh()
+}
+
+function capacityKey(slot) {
+  return [slot.date, slot.start, slot.end].join('/')
+}
+
+function renderCapacity() {
+  const filter = get('capacity-day')
+  const dates = [...new Set(capacitySlots.map(slot => slot.date))]
+  const selected = dates.includes(filter.value) ? filter.value : ''
+  filter.replaceChildren(new Option('Tất cả ngày', ''), ...dates.map(date =>
+    new Option(dateFormat.format(new Date(date + 'T12:00:00+07:00')), date)
+  ))
+  filter.value = selected
+  const rows = document.createDocumentFragment()
+  for (const slot of capacitySlots) {
+    if (selected && slot.date !== selected) continue
+    const row = document.createElement('tr')
+    const day = document.createElement('td')
+    day.textContent = dateFormat.format(new Date(slot.date + 'T12:00:00+07:00'))
+    const hours = document.createElement('th')
+    hours.scope = 'row'
+    hours.textContent = time(slot.start) + '–' + time(slot.end)
+    row.append(day, hours)
+    for (const key of ['registered', 'capacity', 'booked', 'remaining']) {
+      const cell = document.createElement('td')
+      cell.textContent = String(slot[key])
+      const difference = capacityDeltas.get(capacityKey(slot))?.[key]
+      if (difference) {
+        const delta = document.createElement('small')
+        delta.className = 'capacity-delta'
+        delta.textContent = (difference > 0 ? '+' : '') + difference + ' so với lần trước'
+        cell.append(delta)
+      }
+      row.append(cell)
+    }
+    const status = document.createElement('td')
+    status.className = slot.closed ? 'capacity-closed' : slot.remaining ? 'capacity-open' : 'capacity-full'
+    status.textContent = slot.closed ? 'Đã qua giờ' : slot.remaining ? 'Còn chỗ' : 'Hết lượt'
+    row.append(status)
+    rows.append(row)
+  }
+  get('capacity-rows').replaceChildren(rows)
+  get('capacity-grid').hidden = !capacitySlots.length
+}
+
+async function loadCapacity() {
+  if (role !== 'operations' || get('operations-capacity').hidden || capacityRequest) return
+  const request = Symbol()
+  capacityRequest = request
+  const button = get('capacity-refresh')
+  const message = get('capacity-message')
+  button.disabled = true
+  if (!capacitySlots.length) message.textContent = 'Đang tải lịch giáo viên…'
+  try {
+    const slots = await api('operations/slots')
+    if (capacityRequest !== request) return
+    const previous = new Map(capacitySlots.map(slot => [capacityKey(slot), slot]))
+    capacityDeltas = new Map()
+    for (const slot of slots) {
+      const key = capacityKey(slot)
+      const saved = previous.get(key)
+      if (!saved) continue
+      const deltas = {}
+      for (const field of ['registered', 'capacity', 'booked', 'remaining']) {
+        if (slot[field] !== saved[field]) deltas[field] = slot[field] - saved[field]
+      }
+      if (Object.keys(deltas).length) capacityDeltas.set(key, deltas)
+    }
+    capacitySlots = slots
+    message.classList.remove('error')
+    message.textContent = slots.length ? 'Cập nhật lúc ' + dateTimeFormat.format(new Date()) : 'Chưa có ca giáo viên đăng ký.'
+    renderCapacity()
+  } catch (error) {
+    if (capacityRequest !== request) return
+    message.classList.add('error')
+    message.textContent = error.message
+  } finally {
+    if (capacityRequest === request) {
+      capacityRequest = null
+      button.disabled = false
+    }
+  }
 }
 
 async function loadBookings() {
@@ -446,8 +549,16 @@ get('logout').addEventListener('click', async () => {
 })
 
 window.addEventListener('hashchange', renderView)
-window.addEventListener('focus', loadBookings)
+window.addEventListener('focus', () => {
+  loadBookings()
+  loadCapacity()
+})
 get('status-filter').addEventListener('change', refresh)
+get('capacity-day').addEventListener('change', renderCapacity)
+get('capacity-refresh').addEventListener('click', loadCapacity)
+setInterval(() => {
+  if (!document.hidden) loadCapacity()
+}, 30000)
 api('session').then(session => {
   showRole(session.role)
   return loadBookings()

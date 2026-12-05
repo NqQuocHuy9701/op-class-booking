@@ -80,7 +80,7 @@ function appendHistoryDetails(container, booking) {
     reason.textContent = 'Lý do hủy: ' + booking.cancelReason
     container.append(reason)
   }
-  if (booking.statusHistory?.length > 1) {
+  if (booking.statusHistory?.length) {
     const history = document.createElement('details')
     const summary = document.createElement('summary')
     summary.textContent = 'Lịch sử trạng thái'

@@ -3,6 +3,7 @@ begin;
 do $$
 declare
     sale text := repeat('a', 64);
+    another_sale text := repeat('d', 64);
     ctv text := repeat('b', 64);
     day date := (now() at time zone 'Asia/Ho_Chi_Minh')::date + 1;
     sample jsonb;
@@ -11,6 +12,7 @@ declare
     next_status text;
 begin
     perform public.booking_login(sale, 'sale');
+    perform public.booking_login(another_sale, 'sale');
     perform public.booking_login_ctv(sale, ctv);
     perform public.booking_import_slots(jsonb_build_array(
         jsonb_build_object('date', day, 'start', 1140, 'end', 1160, 'registered', 14)
@@ -66,6 +68,13 @@ begin
         if appointment->>'status' is distinct from next_status then
             raise exception 'Transition to % failed', next_status;
         end if;
+        if next_status = 'confirmed' and not exists (
+            select 1 from jsonb_array_elements(public.booking_list(sale)) as b
+            where b->>'id' = 'qa-1' and jsonb_array_length(b->'statusHistory') = 1
+              and b->'statusHistory'->0->>'status' = 'confirmed'
+        ) then
+            raise exception 'The owner must see the first status update';
+        end if;
         if next_status = 'cancelled' then
             slot := public.booking_operations_slots(ctv)->0;
             if (slot->>'booked', slot->>'remaining') is distinct from ('12'::text, '1'::text) then
@@ -76,6 +85,12 @@ begin
     if jsonb_array_length(appointment->'statusHistory') is distinct from 4
        or appointment->'statusHistory'->2->>'cancelReason' is distinct from 'Review reason' then
         raise exception 'Status history must retain each update and the cancellation reason';
+    end if;
+    if not exists (
+        select 1 from jsonb_array_elements(public.booking_list(sale)) as b
+        where b->>'id' = 'qa-1' and b->'statusHistory' = appointment->'statusHistory'
+    ) or public.booking_list(another_sale) <> '[]'::jsonb then
+        raise exception 'Sale must see only the history of bookings they own';
     end if;
     if not exists (select 1 from booking_private.booking_history where booking_id = 'qa-1'
                    and cancelled_at_vn is not null and marked_false_at_vn is not null and result_ready_at_vn is not null) then

@@ -86,6 +86,8 @@ class BookingFlow(unittest.TestCase):
         _, booking, _ = self.book("Review note")
         self.assertEqual(self.update(booking, "confirmed", cookie=self.sale)[0], 403)
         self.assertEqual(self.update(booking, "confirmed")[0], 200)
+        first = self.request("bookings", cookie=self.sale)[1][0]["statusHistory"]
+        self.assertEqual([event["status"] for event in first], ["confirmed"])
         self.assertEqual(self.update(booking, "false")[1]["status"], "false")
         self.assertEqual(self.update(booking, "cancelled")[0], 400)
         self.assertEqual(self.update(booking, "cancelled", "Changed schedule")[0], 200)
@@ -95,7 +97,9 @@ class BookingFlow(unittest.TestCase):
                          ["confirmed", "false", "cancelled", "result_ready"])
         self.assertEqual(saved["statusHistory"][2]["cancelReason"], "Changed schedule")
         self.assertTrue(saved["createdAt"] and saved["handledAt"])
-        self.assertEqual(self.request("bookings", cookie=self.login("Another", "sale"))[1][0]["occupied"], True)
+        masked = self.request("bookings", cookie=self.login("Another", "sale"))[1][0]
+        self.assertTrue(masked["occupied"])
+        self.assertNotIn("statusHistory", masked)
 
     def test_old_supabase_function_reports_missing_migration(self):
         class OldDatabase:

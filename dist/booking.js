@@ -200,7 +200,7 @@ function renderView() {
   get('role-label').textContent = role === 'operations' ? 'CTV Vận hành' : 'Sale'
 }
 
-function showRole(nextRole, canIssueCodes = false) {
+function showRole(nextRole) {
   sessionRevision++
   role = nextRole
   bookings = []
@@ -211,9 +211,6 @@ function showRole(nextRole, canIssueCodes = false) {
   fields.student.setCustomValidity('')
   fields.phone.setCustomValidity('')
   get('status-filter').value = ''
-  get('codes-view').hidden = !canIssueCodes
-  get('issue-code').reset()
-  get('code-message').textContent = ''
   get('operations-message').textContent = ''
   announce('')
   get('records').replaceChildren()
@@ -396,32 +393,12 @@ login.addEventListener('submit', async (event) => {
   try {
     const session = await api('login', {code: login.elements.code.value, role: login.elements.role.value})
     login.reset()
-    showRole(session.role, session.canIssueCodes)
+    showRole(session.role)
     await loadBookings()
   } catch (error) {
     message.textContent = error.message
   } finally {
     submit.disabled = false
-  }
-})
-
-const issueCode = get('issue-code')
-issueCode.addEventListener('submit', async (event) => {
-  event.preventDefault()
-  const button = issueCode.querySelector('[type=submit]')
-  const message = get('code-message')
-  const code = issueCode.elements.code.value.trim()
-  button.disabled = true
-  try {
-    await api('operations/codes', {code})
-    issueCode.reset()
-    message.classList.remove('error')
-    message.textContent = 'Đã cấp mã. CTV nhập ' + code + 'ctvvh để đăng nhập.'
-  } catch (error) {
-    message.classList.add('error')
-    message.textContent = error.message
-  } finally {
-    button.disabled = false
   }
 })
 
@@ -440,7 +417,7 @@ window.addEventListener('hashchange', renderView)
 window.addEventListener('focus', loadBookings)
 get('status-filter').addEventListener('change', refresh)
 api('session').then(session => {
-  showRole(session.role, session.canIssueCodes)
+  showRole(session.role)
   return loadBookings()
 }).catch(() => {
   get('login-message').textContent = 'Không thể kết nối máy chủ local.'

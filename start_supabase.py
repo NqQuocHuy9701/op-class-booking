@@ -16,11 +16,6 @@ def main():
             if not key:
                 print("Can nhap Supabase Secret key.", file=sys.stderr)
                 return 1
-            code = os.environ.get("BOOKING_CTV_CODE")
-            if code is None:
-                code = getpass.getpass("Namecode quan tri CTV (Enter de bo qua): ").strip()
-                if code.casefold().endswith("ctvvh"):
-                    code = code[:-5].rstrip()
     except (getpass.GetPassWarning, EOFError):
         print("Hay chay lenh trong cua so PowerShell de nhap thong tin an.", file=sys.stderr)
         return 1
@@ -28,7 +23,6 @@ def main():
         os.environ,
         SUPABASE_URL="https://cfcgbggqnpvjvlhdonbv.supabase.co",
         SUPABASE_SECRET_KEY=key,
-        BOOKING_CTV_CODE=code,
         BOOKING_HOST="127.0.0.1",
         BOOKING_PORT="8766",
     )

@@ -43,8 +43,11 @@ def code_key(code):
 
 
 def valid_code(code):
-    return isinstance(code, str) and len(code) <= 128 and bool(normalize_code(code))
+    return isinstance(code, str) and len(code) <= 128 and "\0" not in code and bool(normalize_code(code))
 
+
+def ctv_account(code):
+    return code_key("operations\0" + code)
 
 def operations_admin():
     code = SUPABASE_ADMIN_CODE if SUPABASE else CODES["operations"]
@@ -216,11 +219,21 @@ class Handler(SimpleHTTPRequestHandler):
                 normalized = normalized.removesuffix(CTV_SUFFIX)
             account = code_key(normalized)
             if SUPABASE:
-                accepted = SUPABASE.call("login", p_code=account, p_role=login_role)
+                if login_role == "operations":
+                    account = SUPABASE.call("login_ctv", p_existing=account, p_account=ctv_account(normalized))
+                    accepted = bool(account)
+                else:
+                    accepted = SUPABASE.call("login", p_code=account, p_role=login_role)
             else:
                 with closing(sqlite3.connect(DB)) as db, db:
+                    if login_role == "operations":
+                        legacy = db.execute("SELECT 1 FROM accounts WHERE code = ? AND role = 'operations'", (account,)).fetchone()
+                        if not legacy:
+                            account = ctv_account(normalized)
                     if login_role == "sale":
                         db.execute("INSERT OR IGNORE INTO accounts (code, role) VALUES (?, 'sale')", (account,))
+                    else:
+                        db.execute("INSERT OR IGNORE INTO accounts (code, role) VALUES (?, 'operations')", (account,))
                     row = db.execute("SELECT role FROM accounts WHERE code = ?", (account,)).fetchone()
                 accepted = row is not None and row[0] == login_role
             if not accepted:

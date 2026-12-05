@@ -6,6 +6,7 @@ const timeZone = 'Asia/Ho_Chi_Minh'
 const today = new Intl.DateTimeFormat('sv-SE', {timeZone}).format(new Date())
 const dayFormat = new Intl.DateTimeFormat('vi-VN', {weekday: 'long', timeZone})
 const dateFormat = new Intl.DateTimeFormat('vi-VN', {dateStyle: 'short', timeZone})
+const dateTimeFormat = new Intl.DateTimeFormat('vi-VN', {dateStyle: 'short', timeStyle: 'short', timeZone})
 let offset = 0
 let selection = null
 let bookings = []
@@ -57,12 +58,24 @@ function statusBadge(booking) {
   return badge
 }
 
-function appendCancelReason(container, booking) {
-  if (bookingStatus(booking) !== 'cancelled' || !booking.cancelReason) return
-  const reason = document.createElement('span')
-  reason.className = 'cancel-reason'
-  reason.textContent = 'Lý do hủy: ' + booking.cancelReason
-  container.append(reason)
+function appendHistoryDetails(container, booking) {
+  const status = bookingStatus(booking)
+  const times = [
+    ['Giờ đặt lịch', booking.createdAt],
+    [{confirmed: 'Giờ xác nhận', cancelled: 'Giờ hủy', false: 'Giờ chuyển False'}[status], booking.handledAt]
+  ]
+  for (const [label, value] of times) {
+    if (!label || !value) continue
+    const detail = document.createElement('span')
+    detail.textContent = label + ': ' + dateTimeFormat.format(new Date(value))
+    container.append(detail)
+  }
+  if (status === 'cancelled' && booking.cancelReason) {
+    const reason = document.createElement('span')
+    reason.className = 'cancel-reason'
+    reason.textContent = 'Lý do hủy: ' + booking.cancelReason
+    container.append(reason)
+  }
 }
 
 function canBook(slot) {
@@ -92,7 +105,7 @@ function renderHistory(bookings) {
       note.textContent = saved.note
       row.append(note)
     }
-    appendCancelReason(row, saved)
+    appendHistoryDetails(row, saved)
     records.append(row)
   }
 }
@@ -124,7 +137,7 @@ function renderOperations(bookings) {
       note.textContent = 'Ghi chú: ' + booking.note
       info.append(note)
     }
-    appendCancelReason(info, booking)
+    appendHistoryDetails(info, booking)
     row.append(info)
     if (bookingStatus(booking) === 'new') {
       const editor = document.createElement('form')

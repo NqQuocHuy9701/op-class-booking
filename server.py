@@ -302,6 +302,7 @@ class Handler(SimpleHTTPRequestHandler):
                          (slot["date"], slot["start"], slot["end"]) == (booking["date"], start, booking["end"])), None)
             available = slot is not None and remaining_places(db, slot) > 0
             if available:
+                booking["createdAt"] = datetime.now(VN).isoformat()
                 db.execute("INSERT INTO bookings VALUES (?, ?, ?, ?, ?, ?)",
                            (booking["id"], booking["date"], booking["teacher"], start, booking["end"],
                             json.dumps(dict(booking, owner=account))))
@@ -330,6 +331,7 @@ class Handler(SimpleHTTPRequestHandler):
                 booking = json.loads(row[0])
                 if booking["status"] == "new":
                     booking["status"] = status
+                    booking["handledAt"] = datetime.now(VN).isoformat()
                     if status == "cancelled":
                         booking["cancelReason"] = reason.strip()
                     db.execute("UPDATE bookings SET payload = ? WHERE id = ?", (json.dumps(booking), booking_id))

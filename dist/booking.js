@@ -8,8 +8,13 @@ const today = new Intl.DateTimeFormat('sv-SE', {timeZone}).format(new Date())
 const dayFormat = new Intl.DateTimeFormat('vi-VN', {weekday: 'long', timeZone})
 const dateFormat = new Intl.DateTimeFormat('vi-VN', {dateStyle: 'short', timeZone})
 const dateTimeFormat = new Intl.DateTimeFormat('vi-VN', {dateStyle: 'short', timeStyle: 'short', timeZone})
+const saleWeekdays = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7']
+const saleDayFormat = new Intl.DateTimeFormat('vi-VN', {day: '2-digit', month: '2-digit', timeZone})
+const saleHistoryDate = new Intl.DateTimeFormat('vi-VN', {day: '2-digit', month: '2-digit', year: 'numeric', timeZone})
+const expandedSaleHistory = new Set()
 let offset = 0
 let selection = null
+let selectedSaleDay = null
 let bookings = []
 let schedule = []
 let capacitySlots = []
@@ -114,29 +119,91 @@ function slotAvailability(slot, now) {
 function renderHistory(bookings) {
   get('count').textContent = '(' + bookings.length + ')'
   const records = get('records')
-  records.replaceChildren()
   if (!bookings.length) {
-    const p = document.createElement('p')
-    p.textContent = 'Chưa có lịch phỏng vấn.'
-    records.append(p)
+    const row = document.createElement('tr')
+    const cell = document.createElement('td')
+    cell.colSpan = 4
+    cell.className = 'sale-history-empty'
+    cell.textContent = 'Chưa có lịch phỏng vấn.'
+    row.append(cell)
+    records.replaceChildren(row)
+    return
   }
+
+  const rows = document.createDocumentFragment()
   for (const saved of [...bookings].reverse()) {
-    const row = document.createElement('article')
-    row.className = 'record'
-    const name = document.createElement('strong')
-    name.textContent = saved.student + ' · ' + saved.phone + ' '
-    name.append(statusBadge(saved))
-    const details = document.createElement('span')
-    details.textContent = slotText(saved) + ' · ' + saved.program + ' · GV ' + saved.teacher + ' · ' + saved.duration + ' phút'
-    row.append(name, details)
+    const row = document.createElement('tr')
+    row.className = 'sale-history-row'
+    const detailsRow = document.createElement('tr')
+    detailsRow.id = 'sale-history-details-' + saved.id
+    detailsRow.className = 'sale-history-detail'
+    detailsRow.hidden = !expandedSaleHistory.has(saved.id)
+
+    const name = document.createElement('th')
+    name.scope = 'row'
+    const toggle = document.createElement('button')
+    toggle.type = 'button'
+    toggle.className = 'sale-history-toggle'
+    toggle.textContent = saved.student
+    toggle.setAttribute('aria-label', 'Chi tiết lịch của ' + saved.student)
+    toggle.setAttribute('aria-controls', detailsRow.id)
+    toggle.setAttribute('aria-expanded', String(!detailsRow.hidden))
+    toggle.addEventListener('click', () => {
+      detailsRow.hidden = !detailsRow.hidden
+      if (detailsRow.hidden) expandedSaleHistory.delete(saved.id)
+      else expandedSaleHistory.add(saved.id)
+      toggle.setAttribute('aria-expanded', String(!detailsRow.hidden))
+    })
+    name.append(toggle)
+
+    const appointment = document.createElement('td')
+    appointment.dataset.label = 'Thời gian'
+    const datetime = document.createElement('div')
+    datetime.className = 'sale-history-datetime'
+    const withIcon = (icon, value) => {
+      const part = document.createElement('span')
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+      svg.setAttribute('class', 'sale-icon')
+      svg.setAttribute('aria-hidden', 'true')
+      const use = document.createElementNS('http://www.w3.org/2000/svg', 'use')
+      use.setAttribute('href', '#sale-icon-' + icon)
+      svg.append(use)
+      part.append(svg, value)
+      return part
+    }
+    const day = new Date(saved.date + 'T12:00:00+07:00')
+    datetime.append(withIcon('calendar', saleWeekdays[day.getUTCDay()] + ', ' + saleHistoryDate.format(day)),
+      withIcon('clock', time(saved.start) + ' – ' + time(saved.end)))
+    appointment.append(datetime)
+
+    const program = document.createElement('td')
+    program.dataset.label = 'Chương trình'
+    program.textContent = saved.program
+    const status = document.createElement('td')
+    status.dataset.label = 'Trạng thái'
+    const badge = statusBadge(saved)
+    badge.textContent = {new: 'Chờ xác nhận', confirmed: 'Đã xác nhận', cancelled: 'Đã hủy'}[bookingStatus(saved)] ?? badge.textContent
+    status.append(badge)
+    row.append(name, appointment, program, status)
+
+    const detailCell = document.createElement('td')
+    detailCell.colSpan = 4
+    const detail = document.createElement('div')
+    detail.className = 'sale-history-info'
+    const contact = document.createElement('span')
+    contact.textContent = 'SĐT: ' + saved.phone + ' · GV ' + saved.teacher + ' · ' + saved.duration + ' phút'
+    detail.append(contact)
     if (saved.note) {
       const note = document.createElement('span')
-      note.textContent = saved.note
-      row.append(note)
+      note.textContent = 'Ghi chú: ' + saved.note
+      detail.append(note)
     }
-    appendHistoryDetails(row, saved)
-    records.append(row)
+    appendHistoryDetails(detail, saved)
+    detailCell.append(detail)
+    detailsRow.append(detailCell)
+    rows.append(row, detailsRow)
   }
+  records.replaceChildren(rows)
 }
 
 function operationsSearchText(value) {
@@ -345,7 +412,10 @@ function renderView() {
   const inactiveLink = get(showCapacity ? 'operations-bookings-link' : 'operations-capacity-link')
   activeLink.setAttribute('aria-current', 'page')
   inactiveLink.removeAttribute('aria-current')
-  get('sale-view').hidden = role !== 'sale'
+  const isSale = role === 'sale'
+  document.body.classList.toggle('sale-theme', isSale)
+  get('sale-branding').hidden = !isSale
+  get('sale-view').hidden = !isSale
   get('login-view').hidden = Boolean(role)
   get('account').hidden = !role
   get('role-label').textContent = role === 'operations' ? 'CTV Vận hành' : 'Sale'
@@ -361,6 +431,8 @@ function showRole(nextRole) {
   capacityDeltas = new Map()
   capacityRequest = null
   selection = null
+  selectedSaleDay = null
+  expandedSaleHistory.clear()
   offset = 0
   form.reset()
   fields.student.setCustomValidity('')
@@ -506,74 +578,87 @@ function renderSchedule() {
   const now = new Date()
   const selectedSlot = selection && matching.find(slot => slot.date === selection.date && slot.start === selection.start)
   if (selection && !slotAvailability(selectedSlot, now).selectable) selection = null
-  get('hint').hidden = ready && Boolean(matching.length)
-  get('schedule').hidden = !get('hint').hidden
-  get('hint').textContent = !schedule.length ? 'Chưa có dữ liệu lịch đăng ký của giáo viên.'
-    : ready ? 'Chưa có ca đăng ký cho thời lượng này.' : 'Chọn chương trình, giáo viên và thời lượng để xem khung giờ.'
-  get('selection').textContent = selection ? slotText(selection) : 'Chưa chọn khung giờ'
-  if (get('schedule').hidden) return
 
-  const days = [0, 1, 2].map(index => dateAt(offset + index))
+  const visible = ready && matching.length > 0
+  get('hint').hidden = visible
+  get('schedule').hidden = !visible
+  get('hint').textContent = !ready ? 'Chọn chương trình, giáo viên và thời lượng để xem khung giờ.'
+    : !schedule.length ? 'Chưa có dữ liệu lịch đăng ký của giáo viên.'
+      : 'Chưa có ca đăng ký cho thời lượng này.'
+  get('selection').textContent = selection ? 'Đã chọn ' + slotText(selection) : 'Chưa chọn khung giờ'
+  if (!visible) return
+
+  const days = Array.from({length: 7}, (_, index) => dateAt(offset + index))
   const dayKeys = days.map(day => day.toISOString().slice(0, 10))
-  const shown = matching.filter(slot => dayKeys.includes(slot.date))
-  get('previous').disabled = offset === 0
-  get('next').disabled = !matching.some(slot => slot.date > dayKeys[2])
-  const heading = document.createElement('tr')
-  const hourHeading = document.createElement('th')
-  hourHeading.scope = 'col'
-  hourHeading.textContent = 'Giờ'
-  heading.append(hourHeading)
-  for (const day of days) {
-    const th = document.createElement('th')
-    th.scope = 'col'
-    th.textContent = dayFormat.format(day)
-    const date = document.createElement('small')
-    date.textContent = dateFormat.format(day)
-    th.append(date)
-    heading.append(th)
+  const dates = get('dates')
+  const slots = get('slots')
+  const active = document.activeElement
+  const focusedId = dates.contains(active) || slots.contains(active) ? active.id : ''
+  if (!dayKeys.includes(selectedSaleDay)) {
+    selectedSaleDay = dayKeys.find(date => matching.some(slot => slot.date === date && slot.remaining > 0 && !slotStarted(slot, now)))
+      ?? dayKeys.find(date => matching.some(slot => slot.date === date))
+      ?? dayKeys[0]
   }
-  get('dates').replaceChildren(heading)
 
-  const rows = document.createDocumentFragment()
-  const starts = [...new Set(shown.map(slot => slot.start))].sort((a, b) => a - b)
-  if (!starts.length) {
-    const row = document.createElement('tr')
-    const cell = document.createElement('td')
-    cell.colSpan = 4
-    cell.textContent = 'Chưa có ca đăng ký trong ba ngày này.'
-    row.append(cell)
-    rows.append(row)
-  }
-  for (const start of starts) {
-    const row = document.createElement('tr')
-    const label = document.createElement('th')
-    label.scope = 'row'
-    label.textContent = time(start) + '–' + time(start + duration)
-    row.append(label)
-    for (const date of dayKeys) {
-      const entry = shown.find(slot => slot.date === date && slot.start === start)
-      const slot = {date, start, end: start + duration, teacher: fields.teacher.value}
-      const cell = document.createElement('td')
+  get('previous').disabled = offset === 0
+  get('next').disabled = !matching.some(slot => slot.date > dayKeys.at(-1))
+  const dayButtons = days.map((day, index) => {
+    const date = dayKeys[index]
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.id = 'sale-date-' + date
+    const weekday = document.createElement('strong')
+    weekday.textContent = saleWeekdays[day.getUTCDay()]
+    const shortDate = document.createElement('span')
+    shortDate.textContent = saleDayFormat.format(day).replace('-', '/')
+    button.append(weekday, shortDate)
+    button.setAttribute('aria-label', dayFormat.format(day) + ' ' + dateFormat.format(day))
+    button.setAttribute('aria-pressed', String(date === selectedSaleDay))
+    button.addEventListener('click', () => {
+      if (date === selectedSaleDay) return
+      selectedSaleDay = date
+      selection = null
+      announce('')
+      renderSchedule()
+    })
+    return button
+  })
+  dates.replaceChildren(...dayButtons)
+
+  const shown = matching.filter(slot => slot.date === selectedSaleDay)
+    .sort((a, b) => a.start - b.start)
+  if (!shown.length) {
+    const empty = document.createElement('p')
+    empty.className = 'empty sale-empty-day'
+    empty.textContent = 'Ngày này chưa có ca cho thời lượng đã chọn.'
+    slots.replaceChildren(empty)
+  } else {
+    slots.replaceChildren(...shown.map(entry => {
+      const slot = {date: entry.date, start: entry.start, end: entry.end, teacher: fields.teacher.value}
+      const availability = slotAvailability(entry, now)
       const button = document.createElement('button')
       button.type = 'button'
-      const availability = slotAvailability(entry, now)
+      button.id = 'sale-slot-' + entry.date + '-' + entry.start
       button.disabled = !availability.selectable
-      button.textContent = availability.label
+      button.dataset.status = !availability.selectable ? 'full' : slotStarted(entry, now) ? 'elapsed' : 'open'
+      const start = document.createElement('strong')
+      start.textContent = time(slot.start)
+      const count = document.createElement('small')
+      count.textContent = availability.label
+      button.append(start, count)
       button.setAttribute('aria-label', slotText(slot) + ', ' + availability.label)
-      button.setAttribute('aria-pressed', String(selection?.date === date && selection.start === start))
+      button.setAttribute('aria-pressed', String(selection?.date === entry.date && selection.start === entry.start))
       button.addEventListener('click', () => {
         selection = slot
-        get('selection').textContent = slotText(slot)
-        get('slots').querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed', 'false')
+        get('selection').textContent = 'Đã chọn ' + slotText(slot)
+        slots.querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed', 'false')
         button.setAttribute('aria-pressed', 'true')
         announce('')
       })
-      cell.append(button)
-      row.append(cell)
-    }
-    rows.append(row)
+      return button
+    }))
   }
-  get('slots').replaceChildren(rows)
+  if (focusedId) get(focusedId)?.focus({preventScroll: true})
 }
 
 function refresh() {
@@ -587,15 +672,19 @@ function refresh() {
 for (const field of [fields.program, fields.teacher, fields.duration]) {
   field.addEventListener('change', () => {
     selection = null
+    selectedSaleDay = null
     offset = 0
     announce('')
     refresh()
   })
 }
-for (const [id, step] of [['previous', -3], ['next', 3]]) {
+for (const [id, step] of [['previous', -7], ['next', 7]]) {
   get(id).addEventListener('click', () => {
     offset += step
-    refresh()
+    selectedSaleDay = null
+    selection = null
+    announce('')
+    renderSchedule()
   })
 }
 

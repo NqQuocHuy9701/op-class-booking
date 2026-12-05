@@ -5,7 +5,19 @@
 <title>Đặt lịch phỏng vấn</title>
 <meta name="description" content="Đặt lịch phỏng vấn cho học sinh và xem lịch đã lưu.">
 <link rel="stylesheet" href="style.css">
-<header id="public-header"><div class="bar"><span class="brand"><span aria-hidden="true">▦</span> Lịch phỏng vấn</span><nav id="account" aria-label="Tài khoản" hidden><span id="role-label"></span><button type="button" id="logout">Đăng xuất</button></nav></div></header>
+<header id="public-header">
+ <div class="bar">
+  <span class="brand"><span aria-hidden="true">▦</span> Lịch phỏng vấn</span>
+  <div class="sale-branding" id="sale-branding" hidden>
+   <strong class="sale-wordmark" aria-label="VUIHOC"><span>VUI</span><span>HỌC</span></strong>
+   <span class="sale-nav-label"><svg class="sale-icon" aria-hidden="true"><use href="#sale-icon-calendar"/></svg>Lịch phỏng vấn</span>
+  </div>
+  <nav id="account" aria-label="Tài khoản" hidden>
+   <span class="sale-account-icon" aria-hidden="true"><svg class="sale-icon"><use href="#sale-icon-person"/></svg></span><span id="role-label"></span>
+   <button type="button" id="logout"><svg class="sale-icon" aria-hidden="true"><use href="#sale-icon-logout"/></svg>Đăng xuất</button>
+  </nav>
+ </div>
+</header>
 <main id="app-main">
  <section class="card login" id="login-view">
    <h1>Đăng nhập</h1>
@@ -21,37 +33,79 @@
    </form>
  </section>
  <div id="sale-view" hidden>
-  <div class="intro"><h1>Đặt lịch phỏng vấn</h1><p>Nhập thông tin học sinh và chọn khung giờ phù hợp.</p></div>
-  <form id="booking" novalidate>
-    <section class="card">
-      <h2>Thông tin học sinh</h2>
+  <svg class="sale-symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="sale-icon-calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></symbol>
+    <symbol id="sale-icon-booking" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18m-9 3v5m-2.5-2.5h5"/></symbol>
+    <symbol id="sale-icon-person" viewBox="0 0 24 24"><circle cx="12" cy="7" r="3.5"/><path d="M4 21v-1a8 6 0 0 1 16 0v1Z"/></symbol>
+    <symbol id="sale-icon-phone" viewBox="0 0 24 24"><path d="M5 3h3l2 5-2.5 2a15 15 0 0 0 6.5 6.5l2-2.5 5 2v3a2 2 0 0 1-2 2A17 17 0 0 1 3 5a2 2 0 0 1 2-2Z"/></symbol>
+    <symbol id="sale-icon-book" viewBox="0 0 24 24"><path d="M12 5a8 8 0 0 0-9-1v15a8 8 0 0 1 9 1 8 8 0 0 1 9-1V4a8 8 0 0 0-9 1v15"/></symbol>
+    <symbol id="sale-icon-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="sale-icon-note" viewBox="0 0 24 24"><path d="m4 15-1 5 5-1L20 7l-4-4Zm9-9 4 4M12 21h9"/></symbol>
+    <symbol id="sale-icon-logout" viewBox="0 0 24 24"><path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5m4-4 4-4-4-4m4 4H8"/></symbol>
+    <symbol id="sale-icon-chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  </svg>
+  <div class="sale-intro">
+    <span class="sale-feature-icon"><svg class="sale-icon" aria-hidden="true"><use href="#sale-icon-calendar"/></svg></span>
+    <div><h1>Đặt lịch phỏng vấn</h1><p>Nhập thông tin học sinh và chọn khung giờ phù hợp.</p></div>
+  </div>
+  <form id="booking" class="sale-layout" novalidate>
+    <section class="sale-card sale-form" aria-labelledby="sale-student-title">
+      <h2 id="sale-student-title" class="sale-section-title"><span><svg class="sale-icon" aria-hidden="true"><use href="#sale-icon-person"/></svg></span>Thông tin học sinh</h2>
       <div class="fields two">
-        <label>Họ và tên học sinh <input name="student" required maxlength="100" placeholder="Ví dụ: Nguyễn Minh Anh" autocomplete="off"></label>
-        <label>Số điện thoại <input name="phone" type="tel" required maxlength="22" placeholder="Ví dụ: 0912 345 678" autocomplete="off"></label>
+        <div><label for="sale-student">Họ và tên học sinh</label>
+          <span class="sale-control"><svg class="sale-icon" aria-hidden="true"><use href="#sale-icon-person"/></svg><input id="sale-student" name="student" required maxlength="100" placeholder="Ví dụ: Nguyễn Minh Anh" autocomplete="off"></span>
+        </div>
+        <div><label for="sale-phone">Số điện thoại</label>
+          <span class="sale-control"><svg class="sale-icon" aria-hidden="true"><use href="#sale-icon-phone"/></svg><input id="sale-phone" name="phone" type="tel" required maxlength="22" placeholder="Ví dụ: 0912 345 678" autocomplete="off"></span>
+        </div>
       </div>
+      <div class="sale-form-options">
+        <h2 class="sale-section-title"><span><svg class="sale-icon" aria-hidden="true"><use href="#sale-icon-calendar"/></svg></span>Chọn lịch phỏng vấn</h2>
+        <div class="fields three">
+          <div><label for="sale-program">Chương trình</label>
+            <span class="sale-control"><svg class="sale-icon" aria-hidden="true"><use href="#sale-icon-book"/></svg><select id="sale-program" name="program" required><option value="">Chọn chương trình</option><option>Tiếng Anh SGK</option></select></span>
+          </div>
+          <div><label for="sale-teacher">Giáo viên phỏng vấn</label>
+            <span class="sale-control"><svg class="sale-icon" aria-hidden="true"><use href="#sale-icon-person"/></svg><select id="sale-teacher" name="teacher" required><option value="">Chọn giáo viên</option><option>VN</option></select></span>
+          </div>
+          <div><label for="sale-duration">Thời lượng</label>
+            <span class="sale-control"><svg class="sale-icon" aria-hidden="true"><use href="#sale-icon-clock"/></svg><select id="sale-duration" name="duration" required><option value="">Chọn thời lượng</option><option value="20">20 phút</option><option value="30">30 phút</option></select></span>
+          </div>
+        </div>
+      </div>
+      <label class="sale-note" for="sale-note">
+        <span class="sale-note-heading"><span><svg class="sale-icon" aria-hidden="true"><use href="#sale-icon-note"/></svg></span><span>Ghi chú <small>(bắt buộc)</small></span></span>
+        <textarea id="sale-note" name="note" required rows="3" maxlength="500" placeholder="Thông tin cần lưu ý cho buổi phỏng vấn"></textarea>
+      </label>
     </section>
-    <section class="card">
-      <h2>Chọn lịch phỏng vấn</h2>
-      <div class="fields three">
-        <label>Chương trình <select name="program" required><option value="">Chọn chương trình</option><option>Tiếng Anh SGK</option></select></label>
-        <label>Giáo viên phỏng vấn <select name="teacher" required><option value="">Chọn giáo viên</option><option>VN</option></select></label>
-        <label>Thời lượng <select name="duration" required><option value="">Chọn thời lượng</option><option value="20">20 phút</option><option value="30">30 phút</option></select></label>
+    <section class="sale-card sale-calendar" aria-labelledby="sale-calendar-title">
+      <div class="sale-calendar-heading">
+        <h2 id="sale-calendar-title" class="sale-section-title"><span><svg class="sale-icon" aria-hidden="true"><use href="#sale-icon-calendar"/></svg></span>Khung giờ phỏng vấn</h2>
+        <span>Giờ Việt Nam (GMT+7)</span>
       </div>
-      <div class="schedule-title"><h3>Khung giờ phỏng vấn</h3><span>Giờ Việt Nam · GMT+7</span></div>
       <p class="empty" id="hint">Chọn chương trình, giáo viên và thời lượng để xem khung giờ.</p>
       <div id="schedule" hidden>
-        <div class="days"><button type="button" id="previous">Ngày trước</button><button type="button" id="next">Ngày sau</button></div>
-        <div class="grid" tabindex="0" aria-label="Bảng giờ phỏng vấn"><table><thead id="dates"></thead><tbody id="slots"></tbody></table></div>
-        <div class="legend"><span>Chọn ô có số slot còn trống.</span><span class="chosen">Ô xanh đậm là ca đang chọn.</span></div>
+        <div class="sale-week" aria-label="Chọn ngày phỏng vấn">
+          <button type="button" id="previous" class="sale-week-nav" aria-label="Tuần trước"><svg class="sale-icon" aria-hidden="true"><use href="#sale-icon-chevron"/></svg></button>
+          <div id="dates" class="sale-days"></div>
+          <button type="button" id="next" class="sale-week-nav" aria-label="Tuần sau"><svg class="sale-icon" aria-hidden="true"><use href="#sale-icon-chevron"/></svg></button>
+        </div>
+        <div id="slots" class="sale-slots" role="group" aria-label="Khung giờ trong ngày đã chọn"></div>
       </div>
-      <label class="note">Ghi chú <span>(bắt buộc)</span><textarea name="note" required rows="2" maxlength="500" placeholder="Thông tin cần lưu ý cho buổi phỏng vấn"></textarea></label>
+      <div class="sale-calendar-footer">
+        <p id="selection" aria-live="polite">Chưa chọn khung giờ</p>
+        <button class="sale-submit" type="submit"><svg class="sale-icon" aria-hidden="true"><use href="#sale-icon-booking"/></svg>Đặt lịch</button>
+        <p id="message" class="message" role="status"></p>
+      </div>
     </section>
-    <div class="actions"><div id="selection" aria-live="polite">Chưa chọn khung giờ</div><button class="primary" type="submit">Đặt lịch</button></div>
-    <p id="message" class="message" role="status"></p>
   </form>
-  <section class="card history" id="bookings">
-    <h2>Lịch đã đặt <span id="count"></span></h2>
-    <div id="records"></div>
+  <section class="sale-card sale-history" id="bookings" aria-labelledby="sale-history-title">
+    <h2 id="sale-history-title" class="sale-section-title"><span><svg class="sale-icon" aria-hidden="true"><use href="#sale-icon-calendar"/></svg></span>Lịch đã đặt <small id="count"></small></h2>
+    <table class="sale-history-table" aria-labelledby="sale-history-title">
+      <colgroup><col class="sale-history-student"><col class="sale-history-time"><col class="sale-history-program"><col class="sale-history-status"></colgroup>
+      <thead><tr><th scope="col">Học sinh</th><th scope="col">Thời gian</th><th scope="col">Chương trình</th><th scope="col">Trạng thái</th></tr></thead>
+      <tbody id="records"></tbody>
+    </table>
   </section>
  </div>
  <div id="operations-view" class="operations-shell" hidden>

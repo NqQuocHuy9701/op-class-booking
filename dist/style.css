@@ -220,6 +220,17 @@ main{padding-block:36px 56px}.intro{margin-bottom:26px}h1{font-size:clamp(2rem,5
   font-size: .875rem;
   white-space: pre-wrap;
 }
+.operations-assignment-history {
+  margin-top: 13px;
+  padding-top: 11px;
+  border-top: 1px solid #d5e0ed;
+}
+.operations-assignment-history > div {
+  margin-top: 5px;
+  color: var(--ops-muted);
+  font-size: .875rem;
+}
+.operations-assignment-history ul { margin-top: 0; }
 .operations-assigned-teacher {
   display: block;
   margin-top: 3px;

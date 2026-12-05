@@ -308,7 +308,7 @@ function renderOperations(bookings) {
       metadata.append(note)
     }
     appendHistoryDetails(metadata, booking, info)
-    info.append(metadata)
+    info.append(metadata, assignment.history)
     const controls = document.createElement('div')
     controls.className = 'operations-detail-controls'
     controls.append(assignment.editor, createOperationsEditor(booking, status))
@@ -356,6 +356,13 @@ function createOperationsAssignment(booking) {
   notice.setAttribute('role', 'status')
   editor.append(label, save, notice)
   editor.hidden = bookingStatus(booking) === 'cancelled'
+  const history = document.createElement('section')
+  history.className = 'operations-assignment-history'
+  const historyTitle = document.createElement('h3')
+  historyTitle.textContent = 'Nhật ký phân công'
+  const historyContent = document.createElement('div')
+  historyContent.textContent = 'Đang tải nhật ký…'
+  history.append(historyTitle, historyContent)
 
   let assignedCode = booking.assignedTeacher?.code ?? ''
   let loading = false
@@ -364,7 +371,7 @@ function createOperationsAssignment(booking) {
     save.disabled = select.disabled || saving || select.value === assignedCode
   }
   async function load() {
-    if (editor.hidden || loading || saving) return
+    if (loading || saving) return
     const revision = sessionRevision
     loading = true
     select.disabled = true
@@ -374,6 +381,22 @@ function createOperationsAssignment(booking) {
     try {
       const result = await api('operations/teacher-options', {id: booking.id})
       if (revision !== sessionRevision || !editor.isConnected) return
+      const events = result.history ?? []
+      if (events.length) {
+        const labels = {assigned: 'Phân công', reassigned: 'Đổi giáo viên',
+          unassigned: 'Bỏ phân công', cancelled: 'Giải phóng do hủy lịch'}
+        const list = document.createElement('ul')
+        for (const event of events) {
+          const item = document.createElement('li')
+          const names = [event.previousTeacher, event.teacher].filter(Boolean).join(' → ')
+          item.textContent = labels[event.action] + ': ' + names + ' · ' + dateTimeFormat.format(new Date(event.changedAt))
+          list.append(item)
+        }
+        historyContent.replaceChildren(list)
+      } else {
+        historyContent.textContent = 'Chưa có thay đổi được ghi nhận.'
+      }
+      editor.hidden = result.cancelled
       assignedCode = result.assignedCode ?? ''
       select.replaceChildren(new Option(assignedCode ? 'Bỏ phân công' : 'Chọn giáo viên', ''))
       for (const teacher of result.teachers) {
@@ -390,6 +413,7 @@ function createOperationsAssignment(booking) {
       if (revision !== sessionRevision || !editor.isConnected) return
       notice.classList.add('error')
       notice.textContent = error.message
+      historyContent.textContent = 'Không tải được nhật ký phân công.'
     } finally {
       loading = false
       updateSave()
@@ -431,7 +455,7 @@ function createOperationsAssignment(booking) {
     }
     if (revision === sessionRevision && editor.isConnected) await load()
   })
-  return {editor, load}
+  return {editor, history, load}
 }
 
 function createOperationsEditor(booking, currentStatus) {

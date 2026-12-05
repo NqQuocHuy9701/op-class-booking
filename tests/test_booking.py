@@ -152,6 +152,31 @@ class BookingFlow(unittest.TestCase):
         self.assertIsNone(options(first)[1]["assignedCode"])
         self.assertEqual(assign(first, "teacher2")[0], 200)
 
+    def test_teacher_assignment_history_is_complete_and_ctv_only(self):
+        roster = [dict(code="teacher1", name="Giáo viên 1"), dict(code="teacher2", name="Giáo viên 2")]
+        server.SCHEDULE.write_text(json.dumps([
+            dict(date=self.day, start=1140, end=1160, registered=2, roster=roster)
+        ]))
+        status, booking, _ = self.book("Test assignment history")
+        self.assertEqual(status, 201)
+
+        for teacher in ("teacher1", "teacher1", "teacher2", None, "teacher1"):
+            status, _, _ = self.request("bookings/assignment", dict(id=booking["id"], teacherCode=teacher), self.ctv)
+            self.assertEqual(status, 200)
+        self.assertEqual(self.update(booking, "cancelled", "Test")[0], 200)
+
+        options = dict(id=booking["id"])
+        status, saved, _ = self.request("operations/teacher-options", options, self.ctv)
+        self.assertEqual(status, 200)
+        self.assertEqual([event["action"] for event in saved["history"]],
+                         ["cancelled", "assigned", "unassigned", "reassigned", "assigned"])
+        changed = saved["history"][3]
+        self.assertEqual((changed["previousTeacher"], changed["teacher"]), ("Giáo viên 1", "Giáo viên 2"))
+        self.assertTrue(changed["changedAt"])
+        self.assertNotIn("actorCode", changed)
+        self.assertEqual(self.request("operations/teacher-options", options, self.sale)[0], 403)
+        self.assertNotIn("assignmentHistory", self.request("bookings", cookie=self.sale)[1][0])
+
     def test_old_supabase_function_reports_missing_migration(self):
         class OldDatabase:
             def call(self, action, **kwargs):

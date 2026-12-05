@@ -87,6 +87,25 @@ def assigned_teachers_in_overlapping_slots(db, booking):
             and isinstance(entry.get("assignedTeacher"), dict)}
 
 
+def log_teacher_assignment(booking, previous, teacher, actor, cancelled=False):
+    previous = previous if isinstance(previous, dict) else {}
+    teacher = teacher or {}
+    if previous.get("code") == teacher.get("code"):
+        return
+    if cancelled:
+        action = "cancelled"
+    elif not previous:
+        action = "assigned"
+    elif not teacher:
+        action = "unassigned"
+    else:
+        action = "reassigned"
+    booking.setdefault("assignmentHistory", []).append({
+        "action": action, "changedAt": datetime.now(VN).isoformat(), "actorCode": actor,
+        "previousTeacher": previous.get("name"), "teacher": teacher.get("name"),
+    })
+
+
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(ROOT / "dist"), **kwargs)
@@ -205,6 +224,7 @@ class Handler(SimpleHTTPRequestHandler):
             for (payload,) in rows:
                 booking = json.loads(payload)
                 owner = booking.pop("owner", code_key(CODES["sale"]))
+                booking.pop("assignmentHistory", None)
                 if session[0] == "sale":
                     booking.pop("assignedTeacher", None)
                     if session[2] != owner:
@@ -398,6 +418,8 @@ class Handler(SimpleHTTPRequestHandler):
             if options_only:
                 return self.reply(200, {
                     "cancelled": cancelled, "assignedCode": current["code"] if current else None,
+                    "history": [{k: v for k, v in event.items() if k != "actorCode"}
+                                for event in reversed(booking.get("assignmentHistory", []))],
                     "teachers": [dict(teacher, available=teacher["code"] not in busy) for teacher in registered],
                 })
 
@@ -408,6 +430,7 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.reply(400, {"error": "Giáo viên chưa đăng ký ca này."})
             if teacher_code in busy:
                 return self.reply(409, {"error": "Giáo viên đã được phân lịch trùng giờ. Vui lòng chọn người khác."})
+            log_teacher_assignment(booking, current, teacher, account)
             if teacher:
                 booking["assignedTeacher"] = teacher
             else:
@@ -459,14 +482,15 @@ class Handler(SimpleHTTPRequestHandler):
                     booking["handledAt"] = datetime.now(VN).isoformat()
                     event = dict(previousStatus=previous, status=status, handledAt=booking["handledAt"])
                     if status == "cancelled":
-                        booking.pop("assignedTeacher", None)
+                        previous_teacher = booking.pop("assignedTeacher", None)
+                        log_teacher_assignment(booking, previous_teacher, None, account, cancelled=True)
                         booking["cancelReason"] = reason.strip()
                         event["cancelReason"] = booking["cancelReason"]
                     else:
                         booking.pop("cancelReason", None)
                     history.append(event)
                     db.execute("UPDATE bookings SET payload = ? WHERE id = ?", (json.dumps(booking), booking_id))
-                updated = {key: value for key, value in booking.items() if key not in {"owner", "assignedTeacher"}}
+                updated = {key: value for key, value in booking.items() if key not in {"owner", "assignedTeacher", "assignmentHistory"}}
         if not updated:
             return self.reply(404, {"error": "Không tìm thấy lịch này."})
         return self.reply(200, updated)

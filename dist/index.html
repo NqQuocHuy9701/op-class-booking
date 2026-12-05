@@ -99,6 +99,15 @@
       </div>
     </section>
   </form>
+  <dialog id="sale-success" class="sale-confirmation" aria-labelledby="sale-success-title" aria-describedby="sale-success-details">
+    <div class="sale-confirmation-icon" aria-hidden="true"><svg class="sale-icon" viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></svg></div>
+    <h2 id="sale-success-title">Đặt lịch thành công</h2>
+    <div id="sale-success-details" class="sale-confirmation-details">
+      <strong id="sale-success-student"></strong>
+      <span id="sale-success-slot"></span>
+    </div>
+    <form method="dialog"><button type="submit" class="sale-submit" autofocus>Đóng</button></form>
+  </dialog>
   <section class="sale-card sale-history" id="bookings" aria-labelledby="sale-history-title">
     <h2 id="sale-history-title" class="sale-section-title"><span><svg class="sale-icon" aria-hidden="true"><use href="#sale-icon-calendar"/></svg></span>Lịch đã đặt <small id="count"></small></h2>
     <table class="sale-history-table" aria-labelledby="sale-history-title">

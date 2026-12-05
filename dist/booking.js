@@ -1,6 +1,7 @@
 const form = document.querySelector('#booking')
 const fields = form.elements
 const get = (id) => document.getElementById(id)
+const saleSuccess = get('sale-success')
 const statusLabels = {new: 'New', confirmed: 'Xác nhận phỏng vấn', cancelled: 'Hủy', false: 'False', result_ready: 'Đã có kết quả'}
 const updateStatuses = ['confirmed', 'cancelled', 'false', 'result_ready']
 const timeZone = 'Asia/Ho_Chi_Minh'
@@ -425,6 +426,7 @@ function renderView() {
 function showRole(nextRole) {
   sessionRevision++
   role = nextRole
+  if (saleSuccess.open) saleSuccess.close()
   bookings = []
   schedule = []
   capacitySlots = []
@@ -714,21 +716,32 @@ form.addEventListener('submit', async (event) => {
 
   const booking = {...selection, student, phone, program: fields.program.value, duration: Number(fields.duration.value), note}
   const submit = form.querySelector('[type=submit]')
+  if (submit.disabled) return
+  const revision = sessionRevision
   submit.disabled = true
   try {
-    await api('bookings', booking)
+    const saved = await api('bookings', booking)
+    if (revision !== sessionRevision) return
     selection = null
     fields.student.value = ''
     fields.phone.value = ''
     fields.note.value = ''
-    announce('Đặt lịch thành công. ' + student + ' · ' + slotText(booking))
+    const appointment = slotText(saved)
+    announce('Đặt lịch thành công. ' + saved.student + ' · ' + appointment)
+    get('sale-success-student').textContent = saved.student
+    get('sale-success-slot').textContent = appointment
+    saleSuccess.showModal()
   } catch (error) {
+    if (revision !== sessionRevision) return
     if (error.code === 'slot_started') window.alert(error.message)
     else announce(error.message, true)
   } finally {
-    await loadBookings()
+    if (revision === sessionRevision) await loadBookings()
     submit.disabled = false
   }
+})
+saleSuccess.addEventListener('close', () => {
+  if (role === 'sale') fields.student.focus({preventScroll: true})
 })
 
 const login = get('login')

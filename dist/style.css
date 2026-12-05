@@ -640,6 +640,36 @@ main{padding-block:36px 56px}.intro{margin-bottom:26px}h1{font-size:clamp(2rem,5
 }
 .sale-submit:hover:not(:disabled) { background: #d54504; }
 .sale-submit:disabled { opacity: .65; }
+.sale-confirmation {
+  width: min(420px, calc(100% - 32px));
+  padding: 22px;
+  border: 1px solid var(--sale-line);
+  border-radius: 16px;
+  background: #fff;
+  color: var(--sale-navy);
+  box-shadow: 0 18px 55px #1021452e;
+}
+.sale-confirmation::backdrop { background: #10214561; }
+.sale-confirmation-icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 13px;
+  border-radius: 50%;
+  color: #0b704e;
+  background: #e4f6ed;
+}
+.sale-confirmation h2 { margin-bottom: 9px; font-size: 1.35rem; }
+.sale-confirmation-details {
+  display: grid;
+  gap: 5px;
+  margin-bottom: 17px;
+  color: var(--sale-muted);
+  overflow-wrap: anywhere;
+}
+.sale-confirmation-details strong { color: var(--sale-navy); }
+.sale-confirmation .sale-submit { min-height: 44px; font-size: 1rem; }
 .sale-history { margin-top: 19px; }
 .sale-history .sale-section-title { margin-bottom: 12px; }
 .sale-history #count { color: var(--sale-muted); font-size: .9rem; }

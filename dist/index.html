@@ -22,7 +22,7 @@
  </section>
  <div id="sale-view" hidden>
   <div class="intro"><h1>Đặt lịch phỏng vấn</h1><p>Nhập thông tin học sinh và chọn khung giờ phù hợp.</p></div>
-  <form id="booking">
+  <form id="booking" novalidate>
     <section class="card">
       <h2>Thông tin học sinh</h2>
       <div class="fields two">
@@ -42,7 +42,7 @@
       <div id="schedule" hidden>
         <div class="days"><button type="button" id="previous">Ngày trước</button><button type="button" id="next">Ngày sau</button></div>
         <div class="grid" tabindex="0" aria-label="Bảng giờ phỏng vấn"><table><thead id="dates"></thead><tbody id="slots"></tbody></table></div>
-        <div class="legend"><span>✓ Còn chỗ</span><span class="chosen">Ô màu xanh đậm đang được chọn</span><span>– Không đặt được</span></div>
+        <div class="legend"><span>Chọn ô có số slot còn trống.</span><span class="chosen">Ô xanh đậm là ca đang chọn.</span></div>
       </div>
       <label class="note">Ghi chú <span>(bắt buộc)</span><textarea name="note" required rows="2" maxlength="500" placeholder="Thông tin cần lưu ý cho buổi phỏng vấn"></textarea></label>
     </section>

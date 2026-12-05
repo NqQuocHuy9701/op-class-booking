@@ -66,6 +66,15 @@ class BookingFlow(unittest.TestCase):
         self.assertEqual(self.book("Review note")[0], 201)
         self.assertEqual(self.book("Another note")[0], 409)
 
+    def test_started_slot_returns_specific_conflict(self):
+        self.day = (datetime.now(server.VN).date() - timedelta(days=1)).isoformat()
+        server.SCHEDULE.write_text(json.dumps([dict(date=self.day, start=1140, end=1160, registered=2)]))
+
+        status, error, _ = self.book("Review note")
+
+        self.assertEqual((status, error["code"]), (409, "slot_started"))
+        self.assertEqual(self.request("bookings", cookie=self.sale)[1], [])
+
     def test_ctv_capacity_view_counts_bookings_and_released_places(self):
         route = "operations/slots"
         self.assertEqual(self.request(route)[0], 401)

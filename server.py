@@ -292,18 +292,21 @@ class Handler(SimpleHTTPRequestHandler):
             student, phone, note = (body[field].strip() for field in ("student", "phone", "note"))
             date = datetime.strptime(body["date"], "%Y-%m-%d").date()
             start, duration = body["start"], body["duration"]
-            now = datetime.now(VN)
             if not 0 < len(note) <= 500:
                 return self.reply(400, {"error": "Vui lòng nhập ghi chú, tối đa 500 ký tự."})
             if (not 0 < len(student) <= 100 or
                     not re.fullmatch(r"(?:0|\+84)[0-9]{9}", phone) or
                     body["program"] != "Tiếng Anh SGK" or body["teacher"] != "VN" or
                     type(start) is not int or type(duration) is not int or
-                    not 0 <= start < start + duration < 1440 or date < now.date() or
-                    datetime.combine(date, datetime.min.time(), VN) + timedelta(minutes=start) <= now):
+                    not 0 <= start < start + duration < 1440):
                 raise ValueError()
         except (ValueError, KeyError, TypeError, AttributeError):
             return self.reply(400, {"error": "Thông tin học sinh hoặc khung giờ không hợp lệ."})
+
+        starts_at = datetime.combine(date, datetime.min.time(), VN) + timedelta(minutes=start)
+        expired = {"error": "Đã quá giờ ca này. Vui lòng chọn ca khác.", "code": "slot_started"}
+        if starts_at <= datetime.now(VN):
+            return self.reply(409, expired)
 
         booking = dict(id=secrets.token_urlsafe(12), student=student, phone=phone, note=note,
                        date=date.isoformat(), start=start, end=start + duration, duration=duration,
@@ -311,15 +314,20 @@ class Handler(SimpleHTTPRequestHandler):
         if SUPABASE:
             created = SUPABASE.call("create", p_actor=account, p_booking=booking)
             if not created:
+                if starts_at <= datetime.now(VN):
+                    return self.reply(409, expired)
                 return self.reply(409, {"error": "Khung giờ này không còn giáo viên trống. Hãy chọn giờ khác."})
             return self.reply(201, created)
         with closing(sqlite3.connect(DB)) as db, db:
             db.execute("BEGIN IMMEDIATE")
             slot = next((slot for slot in read_schedule() if
                          (slot["date"], slot["start"], slot["end"]) == (booking["date"], start, booking["end"])), None)
+            now = datetime.now(VN)
+            if starts_at <= now:
+                return self.reply(409, expired)
             available = slot is not None and remaining_places(db, slot) > 0
             if available:
-                booking["createdAt"] = datetime.now(VN).isoformat()
+                booking["createdAt"] = now.isoformat()
                 db.execute("INSERT INTO bookings VALUES (?, ?, ?, ?, ?, ?)",
                            (booking["id"], booking["date"], booking["teacher"], start, booking["end"],
                             json.dumps(dict(booking, owner=account))))

@@ -26,7 +26,7 @@ async function api(path, body) {
   const data = await response.json()
   if (!response.ok) {
     if (response.status === 401 && path !== 'login') showRole(null)
-    throw new Error(data.error)
+    throw Object.assign(new Error(data.error), {code: data.code})
   }
   return data
 }
@@ -97,8 +97,16 @@ function appendHistoryDetails(container, booking) {
   }
 }
 
-function canBook(slot) {
-  return slot?.remaining > 0 && new Date(slot.date + 'T' + time(slot.start) + ':00+07:00') > new Date()
+function slotStarted(slot, now = new Date()) {
+  return new Date(slot.date + 'T' + time(slot.start) + ':00+07:00') <= now
+}
+
+function slotAvailability(slot, now) {
+  if (!slot) return {label: 'Chưa có lịch', selectable: false}
+  if (slotStarted(slot, now)) return {label: 'Đã qua giờ', selectable: true}
+  return slot.remaining > 0
+    ? {label: 'Còn ' + slot.remaining + ' slot', selectable: true}
+    : {label: 'Hết slot', selectable: false}
 }
 
 function renderHistory(bookings) {
@@ -383,7 +391,9 @@ function renderSchedule() {
   const ready = Boolean(fields.program.value && fields.teacher.value && durationSelect.value)
   const duration = Number(durationSelect.value)
   const matching = schedule.filter(slot => slot.end - slot.start === duration)
-  if (selection && !canBook(matching.find(slot => slot.date === selection.date && slot.start === selection.start))) selection = null
+  const now = new Date()
+  const selectedSlot = selection && matching.find(slot => slot.date === selection.date && slot.start === selection.start)
+  if (selection && !slotAvailability(selectedSlot, now).selectable) selection = null
   get('hint').hidden = ready && Boolean(matching.length)
   get('schedule').hidden = !get('hint').hidden
   get('hint').textContent = !schedule.length ? 'Chưa có dữ liệu lịch đăng ký của giáo viên.'
@@ -434,9 +444,10 @@ function renderSchedule() {
       const cell = document.createElement('td')
       const button = document.createElement('button')
       button.type = 'button'
-      button.disabled = !canBook(entry)
-      button.textContent = button.disabled ? '–' : '✓'
-      button.setAttribute('aria-label', slotText(slot) + (button.disabled ? ', không đặt được' : ', còn chỗ'))
+      const availability = slotAvailability(entry, now)
+      button.disabled = !availability.selectable
+      button.textContent = availability.label
+      button.setAttribute('aria-label', slotText(slot) + ', ' + availability.label)
       button.setAttribute('aria-pressed', String(selection?.date === date && selection.start === start))
       button.addEventListener('click', () => {
         selection = slot
@@ -483,6 +494,10 @@ fields.note.addEventListener('input', () => fields.note.setCustomValidity(''))
 form.addEventListener('submit', async (event) => {
   event.preventDefault()
   if (role !== 'sale') return
+  if (selection && slotStarted(selection)) {
+    window.alert('Đã quá giờ ca này. Vui lòng chọn ca khác.')
+    return
+  }
   const student = fields.student.value.trim()
   const phone = fields.phone.value.trim().replace(/[ .()-]/g, '')
   const note = fields.note.value.trim()
@@ -507,7 +522,8 @@ form.addEventListener('submit', async (event) => {
     fields.note.value = ''
     announce('Đặt lịch thành công. ' + student + ' · ' + slotText(booking))
   } catch (error) {
-    announce(error.message, true)
+    if (error.code === 'slot_started') window.alert(error.message)
+    else announce(error.message, true)
   } finally {
     await loadBookings()
     submit.disabled = false

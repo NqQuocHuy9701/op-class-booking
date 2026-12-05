@@ -1,4 +1,5 @@
 {
+  "buildCommand": "python -B -m unittest discover -s tests",
   "functions": {
     "vercel_app.py": {"includeFiles": "dist/**"}
   }

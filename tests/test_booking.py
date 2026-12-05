@@ -1,0 +1,99 @@
+import json
+import tempfile
+import threading
+import unittest
+from datetime import datetime, timedelta
+from pathlib import Path
+from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+import server
+
+
+class QuietHandler(server.Handler):
+    def log_message(self, *_args):
+        pass
+
+
+class BookingFlow(unittest.TestCase):
+    def setUp(self):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.multiple(server, DB=folder / "bookings.db", SCHEDULE=folder / "slots.json",
+                                         SUPABASE=None, SESSIONS={}))
+        self.day = (datetime.now(server.VN).date() + timedelta(days=1)).isoformat()
+        server.SCHEDULE.write_text(json.dumps([dict(date=self.day, start=1140, end=1160, registered=2)]))
+        server.initialize_database()
+        self.http = self.enterContext(server.ThreadingHTTPServer(("127.0.0.1", 0), QuietHandler))
+        self.thread = threading.Thread(target=self.http.serve_forever, daemon=True)
+        self.thread.start()
+        self.addCleanup(self.thread.join)
+        self.addCleanup(self.http.shutdown)
+        self.sale = self.login("Review", "sale")
+        self.ctv = self.login("Reviewctvvh", "operations")
+
+    def request(self, path, data=None, cookie=""):
+        request = Request(f"http://127.0.0.1:{self.http.server_port}/api/{path}",
+                          None if data is None else json.dumps(data).encode(),
+                          {"Content-Type": "application/json", "Cookie": cookie})
+        try:
+            reply = urlopen(request, timeout=5)
+        except HTTPError as error:
+            reply = error
+        with reply:
+            return reply.status, json.load(reply), reply.headers.get("Set-Cookie", "").split(";")[0]
+
+    def login(self, code, role):
+        status, data, cookie = self.request("login", dict(code=code, role=role))
+        self.assertEqual((status, data["role"]), (200, role))
+        return cookie
+
+    def book(self, note):
+        return self.request("bookings", dict(student="Test", phone="0912345678", note=note,
+                            date=self.day, start=1140, duration=20,
+                            program="Tiếng Anh SGK", teacher="VN"), self.sale)
+
+    def update(self, booking, status, reason="", cookie=None):
+        return self.request("bookings/status", dict(id=booking["id"], status=status, cancelReason=reason),
+                            self.ctv if cookie is None else cookie)
+
+    def test_ctv_suffix_and_sale_are_separate(self):
+        self.assertEqual(self.request("login", dict(code="Review", role="operations"))[0], 400)
+        self.assertEqual(self.request("slots", cookie=self.ctv)[0], 403)
+
+    def test_note_required_and_full_slot(self):
+        self.assertEqual(self.book(" \t ")[0], 400)
+        self.assertEqual(self.book("Review note")[0], 201)
+        self.assertEqual(self.book("Another note")[0], 409)
+
+    def test_confirmed_to_false_and_followup_statuses(self):
+        _, booking, _ = self.book("Review note")
+        self.assertEqual(self.update(booking, "confirmed", cookie=self.sale)[0], 403)
+        self.assertEqual(self.update(booking, "confirmed")[0], 200)
+        self.assertEqual(self.update(booking, "false")[1]["status"], "false")
+        self.assertEqual(self.update(booking, "cancelled")[0], 400)
+        self.assertEqual(self.update(booking, "cancelled", "Changed schedule")[0], 200)
+        self.assertEqual(self.update(booking, "result_ready")[0], 200)
+        saved = self.request("bookings", cookie=self.sale)[1][0]
+        self.assertEqual([event["status"] for event in saved["statusHistory"]],
+                         ["confirmed", "false", "cancelled", "result_ready"])
+        self.assertEqual(saved["statusHistory"][2]["cancelReason"], "Changed schedule")
+        self.assertTrue(saved["createdAt"] and saved["handledAt"])
+        self.assertEqual(self.request("bookings", cookie=self.login("Another", "sale"))[1][0]["occupied"], True)
+
+    def test_old_supabase_function_reports_missing_migration(self):
+        class OldDatabase:
+            def call(self, action, **kwargs):
+                if action == "update_status":
+                    return None
+                if action == "list":
+                    return [dict(id="existing", status="confirmed")]
+                raise AssertionError(action)
+        with patch.object(server, "SUPABASE", OldDatabase()):
+            status, detail, _ = self.update({"id": "existing"}, "false")
+        self.assertEqual(status, 409)
+        self.assertIn("20261205000003_ctv_status_and_required_note.sql", detail["error"])
+
+
+if __name__ == "__main__":
+    unittest.main()

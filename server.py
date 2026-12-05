@@ -325,6 +325,12 @@ class Handler(SimpleHTTPRequestHandler):
             updated = SUPABASE.call("update_status", p_actor=account, p_id=booking_id,
                                     p_status=status, p_reason=reason.strip() if status == "cancelled" else None)
             if not updated:
+                existing = next((booking for booking in SUPABASE.call("list", p_actor=account)
+                                 if booking["id"] == booking_id), None)
+                if existing is not None:
+                    if "statusHistory" not in existing:
+                        return self.reply(409, {"error": "Supabase chưa bật cập nhật lại trạng thái. Cần chạy SQL 20261205000003_ctv_status_and_required_note.sql."})
+                    return self.reply(409, {"error": "Lịch vẫn tồn tại nhưng chưa cập nhật được. Hãy tải lại danh sách và thử lại."})
                 return self.reply(404, {"error": "Không tìm thấy lịch này."})
             return self.reply(200, updated)
         updated = None

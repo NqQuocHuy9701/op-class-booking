@@ -30,7 +30,7 @@ CODES = {
 SUPABASE_ADMIN_CODE = os.environ.get("BOOKING_CTV_CODE", "").strip()
 SESSIONS = {}
 SESSION_LOCK = Lock()
-STATUSES = {"confirmed", "cancelled", "false"}
+STATUSES = {"confirmed", "cancelled", "false", "result_ready"}
 CTV_SUFFIX = "ctvvh"
 
 
@@ -129,6 +129,8 @@ class Handler(SimpleHTTPRequestHandler):
         if isinstance(error, SupabaseError):
             if error.code == "42501":
                 return self.reply(403, {"error": "Bạn không có quyền thực hiện thao tác này."})
+            if error.code == "P4001":
+                return self.reply(409, {"error": "Ca này đã hết chỗ nên chưa thể mở lại lịch đã hủy."})
             self.log_error("%s", error)
         return self.reply(503, {"error": "Cơ sở dữ liệu chưa phản hồi. Vui lòng thử lại."})
 
@@ -278,7 +280,9 @@ class Handler(SimpleHTTPRequestHandler):
             date = datetime.strptime(body["date"], "%Y-%m-%d").date()
             start, duration = body["start"], body["duration"]
             now = datetime.now(VN)
-            if (not 0 < len(student) <= 100 or len(note) > 500 or
+            if not 0 < len(note) <= 500:
+                return self.reply(400, {"error": "Vui lòng nhập ghi chú, tối đa 500 ký tự."})
+            if (not 0 < len(student) <= 100 or
                     not re.fullmatch(r"(?:0|\+84)[0-9]{9}", phone) or
                     body["program"] != "Tiếng Anh SGK" or body["teacher"] != "VN" or
                     type(start) is not int or type(duration) is not int or
@@ -321,7 +325,7 @@ class Handler(SimpleHTTPRequestHandler):
             updated = SUPABASE.call("update_status", p_actor=account, p_id=booking_id,
                                     p_status=status, p_reason=reason.strip() if status == "cancelled" else None)
             if not updated:
-                return self.reply(409, {"error": "Lịch đã được xử lý hoặc không còn tồn tại."})
+                return self.reply(404, {"error": "Không tìm thấy lịch này."})
             return self.reply(200, updated)
         updated = None
         with closing(sqlite3.connect(DB)) as db, db:
@@ -329,15 +333,34 @@ class Handler(SimpleHTTPRequestHandler):
             row = db.execute("SELECT payload FROM bookings WHERE id = ?", (booking_id,)).fetchone()
             if row:
                 booking = json.loads(row[0])
-                if booking["status"] == "new":
+                previous = booking["status"]
+                if previous != status:
+                    if previous == "cancelled":
+                        begins_at = datetime.fromisoformat(booking["date"]).replace(tzinfo=VN) + timedelta(minutes=booking["start"])
+                        slot = next((slot for slot in read_schedule() if
+                                     (slot["date"], slot["start"], slot["end"]) ==
+                                     (booking["date"], booking["start"], booking["end"])), None)
+                        if begins_at > datetime.now(VN) and slot and remaining_places(db, slot) == 0:
+                            return self.reply(409, {"error": "Ca này đã hết chỗ nên chưa thể mở lại lịch đã hủy."})
+                    history = booking.setdefault("statusHistory", [])
+                    if not history and booking.get("handledAt"):
+                        event = dict(previousStatus="new", status=previous, handledAt=booking["handledAt"])
+                        if booking.get("cancelReason"):
+                            event["cancelReason"] = booking["cancelReason"]
+                        history.append(event)
                     booking["status"] = status
                     booking["handledAt"] = datetime.now(VN).isoformat()
+                    event = dict(previousStatus=previous, status=status, handledAt=booking["handledAt"])
                     if status == "cancelled":
                         booking["cancelReason"] = reason.strip()
+                        event["cancelReason"] = booking["cancelReason"]
+                    else:
+                        booking.pop("cancelReason", None)
+                    history.append(event)
                     db.execute("UPDATE bookings SET payload = ? WHERE id = ?", (json.dumps(booking), booking_id))
-                    updated = {key: value for key, value in booking.items() if key not in {"owner", "assignedTeacher"}}
+                updated = {key: value for key, value in booking.items() if key not in {"owner", "assignedTeacher"}}
         if not updated:
-            return self.reply(409, {"error": "Lịch đã được xử lý hoặc không còn tồn tại."})
+            return self.reply(404, {"error": "Không tìm thấy lịch này."})
         return self.reply(200, updated)
 
 

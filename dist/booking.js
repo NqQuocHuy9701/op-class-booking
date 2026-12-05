@@ -1,7 +1,8 @@
 const form = document.querySelector('#booking')
 const fields = form.elements
 const get = (id) => document.getElementById(id)
-const statusLabels = {new: 'New', confirmed: 'Xác nhận phỏng vấn', cancelled: 'Hủy', false: 'False'}
+const statusLabels = {new: 'New', confirmed: 'Xác nhận phỏng vấn', cancelled: 'Hủy', false: 'False', result_ready: 'Đã có kết quả'}
+const updateStatuses = ['confirmed', 'cancelled', 'false', 'result_ready']
 const timeZone = 'Asia/Ho_Chi_Minh'
 const today = new Intl.DateTimeFormat('sv-SE', {timeZone}).format(new Date())
 const dayFormat = new Intl.DateTimeFormat('vi-VN', {weekday: 'long', timeZone})
@@ -62,7 +63,7 @@ function appendHistoryDetails(container, booking) {
   const status = bookingStatus(booking)
   const times = [
     ['Giờ đặt lịch', booking.createdAt],
-    [{confirmed: 'Giờ xác nhận', cancelled: 'Giờ hủy', false: 'Giờ chuyển False'}[status], booking.handledAt]
+    [{confirmed: 'Giờ xác nhận', cancelled: 'Giờ hủy', false: 'Giờ chuyển False', result_ready: 'Giờ có kết quả'}[status], booking.handledAt]
   ]
   for (const [label, value] of times) {
     if (!label || !value) continue
@@ -75,6 +76,21 @@ function appendHistoryDetails(container, booking) {
     reason.className = 'cancel-reason'
     reason.textContent = 'Lý do hủy: ' + booking.cancelReason
     container.append(reason)
+  }
+  if (booking.statusHistory?.length > 1) {
+    const history = document.createElement('details')
+    const summary = document.createElement('summary')
+    summary.textContent = 'Lịch sử trạng thái'
+    const list = document.createElement('ul')
+    for (const event of [...booking.statusHistory].reverse()) {
+      const entry = document.createElement('li')
+      entry.textContent = statusLabels[event.previousStatus] + ' → ' + statusLabels[event.status]
+        + ' · ' + dateTimeFormat.format(new Date(event.handledAt))
+        + (event.cancelReason ? ' · ' + event.cancelReason : '')
+      list.append(entry)
+    }
+    history.append(summary, list)
+    container.append(history)
   }
 }
 
@@ -139,66 +155,65 @@ function renderOperations(bookings) {
     }
     appendHistoryDetails(info, booking)
     row.append(info)
-    if (bookingStatus(booking) === 'new') {
-      const editor = document.createElement('form')
-      const label = document.createElement('label')
-      label.textContent = 'Chuyển trạng thái'
-      const select = document.createElement('select')
-      select.required = true
-      select.setAttribute('aria-label', 'Chuyển trạng thái lịch của ' + booking.student)
-      select.append(new Option('Chọn trạng thái', ''))
-      for (const status of ['confirmed', 'cancelled', 'false']) {
-        select.append(new Option(statusLabels[status], status))
-      }
-      label.append(select)
-      const reasonLabel = document.createElement('label')
-      reasonLabel.textContent = 'Lý do hủy'
-      reasonLabel.hidden = true
-      const reason = document.createElement('textarea')
-      reason.rows = 2
-      reason.maxLength = 500
-      reason.disabled = true
-      reasonLabel.append(reason)
-      select.addEventListener('change', () => {
-        const cancelling = select.value === 'cancelled'
-        reasonLabel.hidden = !cancelling
-        reason.disabled = !cancelling
-        reason.required = cancelling
-        reason.setCustomValidity('')
-      })
-      reason.addEventListener('input', () => reason.setCustomValidity(''))
-      const save = document.createElement('button')
-      save.type = 'submit'
-      save.className = 'primary'
-      save.textContent = 'Cập nhật'
-      editor.append(label, reasonLabel, save)
-      editor.addEventListener('submit', async (event) => {
-        event.preventDefault()
-        const status = select.value
-        if (!['confirmed', 'cancelled', 'false'].includes(status)) return
-        const cancelReason = reason.value.trim()
-        if (status === 'cancelled' && !cancelReason) {
-          reason.setCustomValidity('Vui lòng nhập lý do hủy.')
-          reason.reportValidity()
-          return
-        }
-        save.disabled = true
-        const message = get('operations-message')
-        try {
-          await api('bookings/status', {id: booking.id, status, cancelReason})
-          message.textContent = 'Đã cập nhật lịch của ' + booking.student + ' sang ' + statusLabels[status] + '.'
-          message.classList.remove('error')
-          await loadBookings()
-          get('status-filter').focus()
-        } catch (error) {
-          message.textContent = error.message
-          message.classList.add('error')
-        } finally {
-          save.disabled = false
-        }
-      })
-      row.append(editor)
+    const editor = document.createElement('form')
+    const label = document.createElement('label')
+    label.textContent = 'Chuyển trạng thái'
+    const select = document.createElement('select')
+    select.required = true
+    select.setAttribute('aria-label', 'Chuyển trạng thái lịch của ' + booking.student)
+    select.append(new Option('Chọn trạng thái', ''))
+    const options = updateStatuses.filter(status => status !== bookingStatus(booking))
+    for (const status of options) {
+      select.append(new Option(statusLabels[status], status))
     }
+    label.append(select)
+    const reasonLabel = document.createElement('label')
+    reasonLabel.textContent = 'Lý do hủy'
+    reasonLabel.hidden = true
+    const reason = document.createElement('textarea')
+    reason.rows = 2
+    reason.maxLength = 500
+    reason.disabled = true
+    reasonLabel.append(reason)
+    select.addEventListener('change', () => {
+      const cancelling = select.value === 'cancelled'
+      reasonLabel.hidden = !cancelling
+      reason.disabled = !cancelling
+      reason.required = cancelling
+      reason.setCustomValidity('')
+    })
+    reason.addEventListener('input', () => reason.setCustomValidity(''))
+    const save = document.createElement('button')
+    save.type = 'submit'
+    save.className = 'primary'
+    save.textContent = 'Cập nhật'
+    editor.append(label, reasonLabel, save)
+    editor.addEventListener('submit', async (event) => {
+      event.preventDefault()
+      const status = select.value
+      if (!options.includes(status)) return
+      const cancelReason = reason.value.trim()
+      if (status === 'cancelled' && !cancelReason) {
+        reason.setCustomValidity('Vui lòng nhập lý do hủy.')
+        reason.reportValidity()
+        return
+      }
+      save.disabled = true
+      const message = get('operations-message')
+      try {
+        await api('bookings/status', {id: booking.id, status, cancelReason})
+        message.textContent = 'Đã cập nhật lịch của ' + booking.student + ' sang ' + statusLabels[status] + '.'
+        message.classList.remove('error')
+        await loadBookings()
+        get('status-filter').focus()
+      } catch (error) {
+        message.textContent = error.message
+        message.classList.add('error')
+      } finally {
+        save.disabled = false
+      }
+    })
+    row.append(editor)
     records.append(row)
   }
 }
@@ -223,6 +238,7 @@ function showRole(nextRole) {
   form.reset()
   fields.student.setCustomValidity('')
   fields.phone.setCustomValidity('')
+  fields.note.setCustomValidity('')
   get('status-filter').value = ''
   get('operations-message').textContent = ''
   announce('')
@@ -359,14 +375,17 @@ for (const [id, step] of [['previous', -3], ['next', 3]]) {
 
 fields.student.addEventListener('input', () => fields.student.setCustomValidity(''))
 fields.phone.addEventListener('input', () => fields.phone.setCustomValidity(''))
+fields.note.addEventListener('input', () => fields.note.setCustomValidity(''))
 
 form.addEventListener('submit', async (event) => {
   event.preventDefault()
   if (role !== 'sale') return
   const student = fields.student.value.trim()
   const phone = fields.phone.value.trim().replace(/[ .()-]/g, '')
+  const note = fields.note.value.trim()
   fields.student.setCustomValidity(student ? '' : 'Nhập họ và tên học sinh.')
   fields.phone.setCustomValidity(/^(?:0|\+84)\d{9}$/.test(phone) ? '' : 'Nhập số điện thoại Việt Nam bắt đầu bằng 0 hoặc +84.')
+  fields.note.setCustomValidity(note ? '' : 'Vui lòng nhập ghi chú trước khi đặt lịch.')
   if (!form.reportValidity()) return
   if (!selection) {
     announce('Chọn ngày và khung giờ phỏng vấn trước khi đặt lịch.', true)
@@ -374,7 +393,7 @@ form.addEventListener('submit', async (event) => {
     return
   }
 
-  const booking = {...selection, student, phone, program: fields.program.value, duration: Number(fields.duration.value), note: fields.note.value.trim()}
+  const booking = {...selection, student, phone, program: fields.program.value, duration: Number(fields.duration.value), note}
   const submit = form.querySelector('[type=submit]')
   submit.disabled = true
   try {

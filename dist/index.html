@@ -44,7 +44,7 @@
         <div class="grid" tabindex="0" aria-label="Bảng giờ phỏng vấn"><table><thead id="dates"></thead><tbody id="slots"></tbody></table></div>
         <div class="legend"><span>✓ Còn chỗ</span><span class="chosen">Ô màu xanh đậm đang được chọn</span><span>– Không đặt được</span></div>
       </div>
-      <label class="note">Ghi chú <span>(không bắt buộc)</span><textarea name="note" rows="2" maxlength="500" placeholder="Thông tin cần lưu ý cho buổi phỏng vấn"></textarea></label>
+      <label class="note">Ghi chú <span>(bắt buộc)</span><textarea name="note" required rows="2" maxlength="500" placeholder="Thông tin cần lưu ý cho buổi phỏng vấn"></textarea></label>
     </section>
     <div class="actions"><div id="selection" aria-live="polite">Chưa chọn khung giờ</div><button class="primary" type="submit">Đặt lịch</button></div>
     <p id="message" class="message" role="status"></p>
@@ -59,7 +59,7 @@
    <section class="card">
      <div class="operations-heading">
        <h2>Lịch phỏng vấn <span id="operations-count"></span></h2>
-       <label>Trạng thái <select id="status-filter"><option value="">Tất cả</option><option value="new">New</option><option value="confirmed">Xác nhận phỏng vấn</option><option value="cancelled">Hủy</option><option value="false">False</option></select></label>
+       <label>Trạng thái <select id="status-filter"><option value="">Tất cả</option><option value="new">New</option><option value="confirmed">Xác nhận phỏng vấn</option><option value="cancelled">Hủy</option><option value="false">False</option><option value="result_ready">Đã có kết quả</option></select></label>
      </div>
      <p class="message" role="status" id="operations-message"></p>
      <div id="operations-records"></div>

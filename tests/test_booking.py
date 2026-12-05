@@ -110,6 +110,48 @@ class BookingFlow(unittest.TestCase):
         self.assertTrue(masked["occupied"])
         self.assertNotIn("statusHistory", masked)
 
+    def test_ctv_teacher_assignment_is_scoped_to_registered_teachers_and_time(self):
+        roster = [dict(code="teacher1", name="Giáo viên 1"), dict(code="teacher2", name="Giáo viên 2")]
+        server.SCHEDULE.write_text(json.dumps([
+            dict(date=self.day, start=start, end=start + 20, registered=2, roster=roster)
+            for start in (1140, 1150, 1160)
+        ]))
+        ids = []
+        for start in (1140, 1150, 1160):
+            status, booked, _ = self.request("bookings", dict(student="Test", phone="0912345678",
+                note="Test assignment", date=self.day, start=start, duration=20,
+                program="Tiếng Anh SGK", teacher="VN"), self.sale)
+            self.assertEqual(status, 201)
+            ids.append(booked["id"])
+
+        first, overlap, adjacent = ids
+        def assign(booking_id, teacher, cookie=None):
+            return self.request("bookings/assignment", dict(id=booking_id, teacherCode=teacher),
+                                self.ctv if cookie is None else cookie)
+
+        def options(booking_id, cookie=None):
+            return self.request("operations/teacher-options", dict(id=booking_id),
+                                self.ctv if cookie is None else cookie)
+
+        self.assertEqual(options(first, self.sale)[0], 403)
+        self.assertEqual(assign(first, "teacher1", self.sale)[0], 403)
+        self.assertEqual(assign(first, "unregistered")[0], 400)
+        self.assertEqual(assign(first, "teacher1")[1]["assignedTeacher"], roster[0])
+        self.assertEqual(assign(overlap, "teacher1")[0], 409)
+        self.assertFalse(options(overlap)[1]["teachers"][0]["available"])
+        self.assertEqual(assign(adjacent, "teacher1")[0], 200)
+        self.assertEqual(self.request("bookings", cookie=self.ctv)[1][0]["assignedTeacher"], roster[0])
+        self.assertNotIn("assignedTeacher", self.request("bookings", cookie=self.sale)[1][0])
+
+        self.assertIsNone(assign(adjacent, None)[1]["assignedTeacher"])
+        self.assertEqual(self.update(dict(id=first), "cancelled", "Test release")[0], 200)
+        self.assertIsNone(options(first)[1]["assignedCode"])
+        self.assertEqual(assign(first, "teacher1")[0], 409)
+        self.assertEqual(assign(overlap, "teacher1")[0], 200)
+        self.assertEqual(self.update(dict(id=first), "confirmed")[0], 200)
+        self.assertIsNone(options(first)[1]["assignedCode"])
+        self.assertEqual(assign(first, "teacher2")[0], 200)
+
     def test_old_supabase_function_reports_missing_migration(self):
         class OldDatabase:
             def call(self, action, **kwargs):

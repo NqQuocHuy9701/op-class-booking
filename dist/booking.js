@@ -243,6 +243,12 @@ function renderOperations(bookings) {
     const program = document.createElement('td')
     program.dataset.label = 'Chương trình'
     program.textContent = booking.program
+    if (bookingStatus(booking) !== 'cancelled') {
+      const assigned = document.createElement('small')
+      assigned.className = 'operations-assigned-teacher'
+      assigned.textContent = booking.assignedTeacher?.name ?? 'Chưa phân công'
+      program.append(assigned)
+    }
     const statusCell = document.createElement('td')
     statusCell.dataset.label = 'Trạng thái'
     const badge = statusBadge(booking)
@@ -256,6 +262,7 @@ function renderOperations(bookings) {
     panel.id = 'operation-detail-' + booking.id
     panel.hidden = !expandedOperations.has(booking.id)
     row.classList.toggle('is-expanded', !panel.hidden)
+    const assignment = createOperationsAssignment(booking)
     const toggle = document.createElement('button')
     toggle.type = 'button'
     toggle.id = 'operation-toggle-' + booking.id
@@ -267,7 +274,10 @@ function renderOperations(bookings) {
     toggle.addEventListener('click', () => {
       panel.hidden = !panel.hidden
       if (panel.hidden) expandedOperations.delete(booking.id)
-      else expandedOperations.add(booking.id)
+      else {
+        expandedOperations.add(booking.id)
+        assignment.load()
+      }
       row.classList.toggle('is-expanded', !panel.hidden)
       toggle.setAttribute('aria-expanded', String(!panel.hidden))
     })
@@ -290,7 +300,7 @@ function renderOperations(bookings) {
     const metadata = document.createElement('div')
     metadata.className = 'operations-metadata'
     const teacher = document.createElement('span')
-    teacher.textContent = 'Giáo viên: ' + booking.teacher + ' · ' + booking.duration + ' phút'
+    teacher.textContent = 'Giáo viên: ' + (booking.assignedTeacher?.name ?? booking.teacher) + ' · ' + booking.duration + ' phút'
     metadata.append(teacher)
     if (booking.note) {
       const note = document.createElement('span')
@@ -299,10 +309,14 @@ function renderOperations(bookings) {
     }
     appendHistoryDetails(metadata, booking, info)
     info.append(metadata)
-    details.append(info, createOperationsEditor(booking, status))
+    const controls = document.createElement('div')
+    controls.className = 'operations-detail-controls'
+    controls.append(assignment.editor, createOperationsEditor(booking, status))
+    details.append(info, controls)
     content.append(details)
     panel.append(content)
     rows.append(row, panel)
+    if (!panel.hidden) assignment.load()
   }
 
   get('operations-total').textContent = bookings.length
@@ -320,6 +334,104 @@ function renderOperations(bookings) {
     rows.append(empty)
   }
   records.replaceChildren(rows)
+}
+
+function createOperationsAssignment(booking) {
+  const editor = document.createElement('form')
+  editor.className = 'operations-editor operations-assignment'
+  const label = document.createElement('label')
+  label.textContent = 'Phân công giáo viên'
+  const select = document.createElement('select')
+  select.setAttribute('aria-label', 'Phân công giáo viên cho ' + booking.student)
+  select.disabled = true
+  select.add(new Option('Chọn giáo viên', ''))
+  label.append(select)
+  const save = document.createElement('button')
+  save.type = 'submit'
+  save.className = 'primary'
+  save.textContent = 'Lưu phân công'
+  save.disabled = true
+  const notice = document.createElement('p')
+  notice.className = 'message'
+  notice.setAttribute('role', 'status')
+  editor.append(label, save, notice)
+  editor.hidden = bookingStatus(booking) === 'cancelled'
+
+  let assignedCode = booking.assignedTeacher?.code ?? ''
+  let loading = false
+  let saving = false
+  const updateSave = () => {
+    save.disabled = select.disabled || saving || select.value === assignedCode
+  }
+  async function load() {
+    if (editor.hidden || loading || saving) return
+    const revision = sessionRevision
+    loading = true
+    select.disabled = true
+    updateSave()
+    notice.classList.remove('error')
+    notice.textContent = 'Đang tải giáo viên đã đăng ký…'
+    try {
+      const result = await api('operations/teacher-options', {id: booking.id})
+      if (revision !== sessionRevision || !editor.isConnected) return
+      assignedCode = result.assignedCode ?? ''
+      select.replaceChildren(new Option(assignedCode ? 'Bỏ phân công' : 'Chọn giáo viên', ''))
+      for (const teacher of result.teachers) {
+        const option = new Option(teacher.name + (teacher.available ? '' : ' · Đã có lịch trùng giờ'), teacher.code)
+        option.disabled = !teacher.available
+        select.add(option)
+      }
+      select.value = assignedCode
+      select.disabled = result.cancelled || (!assignedCode && !result.teachers.some(teacher => teacher.available))
+      notice.textContent = result.cancelled ? 'Lịch đã hủy.'
+        : !result.teachers.length ? 'Ca này chưa có danh sách giáo viên đăng ký.'
+          : select.disabled ? 'Các giáo viên đăng ký đều đã có lịch trùng giờ.' : ''
+    } catch (error) {
+      if (revision !== sessionRevision || !editor.isConnected) return
+      notice.classList.add('error')
+      notice.textContent = error.message
+    } finally {
+      loading = false
+      updateSave()
+    }
+  }
+
+  select.addEventListener('change', updateSave)
+  editor.addEventListener('submit', async (event) => {
+    event.preventDefault()
+    if (save.disabled) return
+    const revision = sessionRevision
+    const teacherCode = select.value || null
+    saving = true
+    select.disabled = true
+    updateSave()
+    notice.textContent = ''
+    try {
+      const result = await api('bookings/assignment', {id: booking.id, teacherCode})
+      if (revision !== sessionRevision) return
+      assignedCode = result.assignedTeacher?.code ?? ''
+      const message = get('operations-message')
+      message.classList.remove('error')
+      message.textContent = result.assignedTeacher
+        ? 'Đã phân ' + result.assignedTeacher.name + ' cho lịch của ' + booking.student + '.'
+        : 'Đã bỏ phân công lịch của ' + booking.student + '.'
+      await loadBookings()
+    } catch (error) {
+      if (revision !== sessionRevision) return
+      saving = false
+      await load()
+      if (revision === sessionRevision && editor.isConnected) {
+        notice.classList.add('error')
+        notice.textContent = error.message
+      }
+      return
+    } finally {
+      saving = false
+      updateSave()
+    }
+    if (revision === sessionRevision && editor.isConnected) await load()
+  })
+  return {editor, load}
 }
 
 function createOperationsEditor(booking, currentStatus) {

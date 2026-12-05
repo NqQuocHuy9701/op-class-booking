@@ -77,6 +77,16 @@ def remaining_places(db, slot):
     return max(0, registered_teachers(slot) - 1 - bookings_in_slot(db, slot))
 
 
+def assigned_teachers_in_overlapping_slots(db, booking):
+    rows = db.execute(
+        "SELECT payload FROM bookings WHERE day = ? AND starts < ? AND ends > ? AND id <> ?",
+        (booking["date"], booking["end"], booking["start"], booking["id"]),
+    )
+    return {entry["assignedTeacher"]["code"] for (payload,) in rows
+            if (entry := json.loads(payload))["status"] != "cancelled"
+            and isinstance(entry.get("assignedTeacher"), dict)}
+
+
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(ROOT / "dist"), **kwargs)
@@ -131,6 +141,12 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.reply(403, {"error": "Bạn không có quyền thực hiện thao tác này."})
             if error.code == "P4001":
                 return self.reply(409, {"error": "Ca này đã hết chỗ nên chưa thể mở lại lịch đã hủy."})
+            if error.code == "P4002":
+                return self.reply(409, {"error": "Giáo viên đã được phân lịch trùng giờ. Vui lòng chọn người khác."})
+            if error.code == "P4003":
+                return self.reply(409, {"error": "Lịch đã hủy. Mở lại lịch trước khi phân công."})
+            if error.code == "P4004":
+                return self.reply(400, {"error": "Giáo viên chưa đăng ký ca này."})
             self.log_error("%s", error)
         return self.reply(503, {"error": "Cơ sở dữ liệu chưa phản hồi. Vui lòng thử lại."})
 
@@ -189,10 +205,11 @@ class Handler(SimpleHTTPRequestHandler):
             for (payload,) in rows:
                 booking = json.loads(payload)
                 owner = booking.pop("owner", code_key(CODES["sale"]))
-                booking.pop("assignedTeacher", None)
-                if session[0] == "sale" and session[2] != owner:
-                    booking = {field: booking[field] for field in ("date", "start", "end", "teacher")}
-                    booking["occupied"] = True
+                if session[0] == "sale":
+                    booking.pop("assignedTeacher", None)
+                    if session[2] != owner:
+                        booking = {field: booking[field] for field in ("date", "start", "end", "teacher")}
+                        booking["occupied"] = True
                 bookings.append(booking)
             return self.reply(200, bookings)
         if path not in {"/", "/index.html", "/style.css", "/booking.js", "/vuihoc-logo.png"}:
@@ -277,14 +294,19 @@ class Handler(SimpleHTTPRequestHandler):
             if not inserted:
                 return self.reply(409, {"error": "Namecode này đã được sử dụng. Hãy chọn mã khác."})
             return self.reply(201, {})
-        if path in {"/api/bookings", "/api/bookings/status"}:
+        if path in {"/api/bookings", "/api/bookings/status", "/api/bookings/assignment",
+                    "/api/operations/teacher-options"}:
             session = self.session()
             if not session:
                 return self.reply(401, {"error": "Vui lòng đăng nhập."})
             expected = "sale" if path == "/api/bookings" else "operations"
             if session[0] != expected:
                 return self.reply(403, {"error": "Bạn không có quyền thực hiện thao tác này."})
-            return self.create_booking(body, session[2]) if expected == "sale" else self.update_status(body, session[2])
+            if path == "/api/bookings":
+                return self.create_booking(body, session[2])
+            if path == "/api/bookings/status":
+                return self.update_status(body, session[2])
+            return self.booking_assignment(body, session[2], options_only=path == "/api/operations/teacher-options")
         return self.reply(404, {"error": "Không tìm thấy."})
 
     def create_booking(self, body, account):
@@ -335,6 +357,64 @@ class Handler(SimpleHTTPRequestHandler):
             return self.reply(409, {"error": "Khung giờ này không còn giáo viên trống. Hãy chọn giờ khác."})
         return self.reply(201, booking)
 
+    def booking_assignment(self, body, account, options_only):
+        booking_id = body.get("id")
+        teacher_code = body.get("teacherCode")
+        if not isinstance(booking_id, str) or not 0 < len(booking_id) <= 100:
+            return self.reply(400, {"error": "Mã lịch không hợp lệ."})
+        if not options_only:
+            if "teacherCode" not in body:
+                return self.reply(400, {"error": "Vui lòng gửi mã giáo viên hoặc yêu cầu bỏ phân công."})
+            if teacher_code is not None:
+                if not isinstance(teacher_code, str) or not 0 < len(teacher_code.strip()) <= 100:
+                    return self.reply(400, {"error": "Mã giáo viên không hợp lệ."})
+                teacher_code = teacher_code.strip()
+
+        if SUPABASE:
+            action = "assignment_options" if options_only else "assign_teacher"
+            args = {"p_actor": account, "p_id": booking_id}
+            if not options_only:
+                args["p_teacher"] = teacher_code
+            result = SUPABASE.call(action, **args)
+            if result is None:
+                return self.reply(404, {"error": "Không tìm thấy lịch này."})
+            return self.reply(200, result)
+
+        with closing(sqlite3.connect(DB)) as db, db:
+            if not options_only:
+                db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT payload FROM bookings WHERE id = ?", (booking_id,)).fetchone()
+            if not row:
+                return self.reply(404, {"error": "Không tìm thấy lịch này."})
+            booking = json.loads(row[0])
+            current = booking.get("assignedTeacher")
+            if not isinstance(current, dict):
+                current = None
+            cancelled = booking["status"] == "cancelled"
+            slot = next((s for s in read_schedule() if (s["date"], s["start"], s["end"]) ==
+                         (booking["date"], booking["start"], booking["end"])), None)
+            registered = slot.get("roster", []) if slot else []
+            busy = assigned_teachers_in_overlapping_slots(db, booking)
+            if options_only:
+                return self.reply(200, {
+                    "cancelled": cancelled, "assignedCode": current["code"] if current else None,
+                    "teachers": [dict(teacher, available=teacher["code"] not in busy) for teacher in registered],
+                })
+
+            if cancelled:
+                return self.reply(409, {"error": "Lịch đã hủy. Mở lại lịch trước khi phân công."})
+            teacher = next((t for t in registered if t["code"] == teacher_code), None)
+            if teacher_code is not None and teacher is None:
+                return self.reply(400, {"error": "Giáo viên chưa đăng ký ca này."})
+            if teacher_code in busy:
+                return self.reply(409, {"error": "Giáo viên đã được phân lịch trùng giờ. Vui lòng chọn người khác."})
+            if teacher:
+                booking["assignedTeacher"] = teacher
+            else:
+                booking.pop("assignedTeacher", None)
+            db.execute("UPDATE bookings SET payload = ? WHERE id = ?", (json.dumps(booking), booking_id))
+        return self.reply(200, {"assignedTeacher": teacher})
+
     def update_status(self, body, account):
         status, booking_id = body.get("status"), body.get("id")
         if not isinstance(status, str) or status not in STATUSES or not isinstance(booking_id, str):
@@ -379,6 +459,7 @@ class Handler(SimpleHTTPRequestHandler):
                     booking["handledAt"] = datetime.now(VN).isoformat()
                     event = dict(previousStatus=previous, status=status, handledAt=booking["handledAt"])
                     if status == "cancelled":
+                        booking.pop("assignedTeacher", None)
                         booking["cancelReason"] = reason.strip()
                         event["cancelReason"] = booking["cancelReason"]
                     else:

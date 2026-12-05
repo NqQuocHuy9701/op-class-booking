@@ -3,12 +3,13 @@ import json
 import os
 import time
 from email.message import Message
+from functools import cache
 from http import HTTPStatus
 
 from cryptography.fernet import Fernet, InvalidToken
 
 import server
-from supabase_db import SupabaseDB
+from supabase_db import SupabaseDB, SupabaseError
 
 
 ASSETS = {
@@ -62,6 +63,20 @@ def cipher():
     return Fernet(os.environ["BOOKING_SESSION_KEY"].encode("ascii"))
 
 
+@cache
+def database():
+    db = SupabaseDB.from_environment()
+    if not db:
+        raise ValueError("Missing Supabase configuration.")
+    cipher()
+    code = server.SUPABASE_ADMIN_CODE
+    if code:
+        if server.normalize_code(code) == "ctv-demo" or len(code) > 123:
+            raise ValueError("Choose a private administrator Namecode.")
+        db.call("init_admin", p_code=server.code_key(code))
+    return db
+
+
 def app(environ, respond):
     path = environ.get("PATH_INFO") or "/"
     method = environ["REQUEST_METHOD"]
@@ -77,12 +92,11 @@ def app(environ, respond):
         request.reply(404, {"error": "Không tìm thấy."})
     else:
         try:
-            server.SUPABASE = SupabaseDB.from_environment()
-            if not server.SUPABASE:
-                raise ValueError("Missing Supabase configuration.")
-            cipher()
+            server.SUPABASE = database()
         except (KeyError, ValueError):
             request.reply(503, {"error": "Website chưa được cấu hình."})
+        except SupabaseError as error:
+            request.database_error(error)
         else:
             server.HOSTED = True
             if method == "GET" and path in ("/api/session", "/api/slots", "/api/bookings"):

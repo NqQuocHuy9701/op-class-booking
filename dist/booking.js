@@ -400,8 +400,9 @@ function renderView() {
     : role === 'sale' ? '#sale' : '#dang-nhap'
   if (location.hash !== hash) history.replaceState(null, '', hash)
   const isOperations = role === 'operations'
-  get('public-header').hidden = isOperations
-  get('app-main').classList.toggle('operations-main', isOperations)
+  document.body.classList.toggle('operations-theme', isOperations)
+  get('operations-navigation').hidden = !isOperations
+  get('operations-title-icon').setAttribute('href', showCapacity ? '#ops-icon-people' : '#ops-icon-calendar')
   get('operations-view').hidden = !isOperations
   get('operations-title').textContent = showCapacity ? 'Ca giáo viên đăng ký' : 'Lịch phỏng vấn'
   get('operations-description').textContent = showCapacity
@@ -414,8 +415,9 @@ function renderView() {
   activeLink.setAttribute('aria-current', 'page')
   inactiveLink.removeAttribute('aria-current')
   const isSale = role === 'sale'
-  document.body.classList.toggle('sale-theme', isSale)
-  get('sale-branding').hidden = !isSale
+  document.body.classList.toggle('booking-theme', Boolean(role))
+  get('booking-branding').hidden = !role
+  get('sale-nav-label').hidden = !isSale
   get('sale-view').hidden = !isSale
   get('login-view').hidden = Boolean(role)
   get('account').hidden = !role
@@ -778,7 +780,6 @@ async function logout() {
   }
 }
 get('logout').addEventListener('click', logout)
-get('operations-logout').addEventListener('click', logout)
 
 window.addEventListener('hashchange', renderView)
 window.addEventListener('focus', () => {

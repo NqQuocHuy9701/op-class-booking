@@ -8,10 +8,14 @@
 <header id="public-header">
  <div class="bar">
   <span class="brand"><span aria-hidden="true">▦</span> Lịch phỏng vấn</span>
-  <div class="sale-branding" id="sale-branding" hidden>
+  <div class="sale-branding" id="booking-branding" hidden>
    <span class="sale-wordmark"><img src="vuihoc-logo.png" alt="Vuihoc.vn" width="4658" height="1032"></span>
-   <span class="sale-nav-label"><svg class="sale-icon" aria-hidden="true"><use href="#sale-icon-calendar"/></svg>Lịch phỏng vấn</span>
+   <span class="sale-nav-label" id="sale-nav-label"><svg class="sale-icon" aria-hidden="true"><use href="#sale-icon-calendar"/></svg>Lịch phỏng vấn</span>
   </div>
+  <nav class="operations-menu" id="operations-navigation" aria-label="Màn hình CTV" hidden>
+    <a id="operations-bookings-link" href="#van-hanh"><svg class="ops-icon" aria-hidden="true"><use href="#ops-icon-calendar"/></svg>Lịch phỏng vấn</a>
+    <a id="operations-capacity-link" href="#van-hanh-ca"><svg class="ops-icon" aria-hidden="true"><use href="#ops-icon-people"/></svg>Ca giáo viên đăng ký</a>
+  </nav>
   <nav id="account" aria-label="Tài khoản" hidden>
    <span class="sale-account-icon" aria-hidden="true"><svg class="sale-icon"><use href="#sale-icon-person"/></svg></span><span id="role-label"></span>
    <button type="button" id="logout"><svg class="sale-icon" aria-hidden="true"><use href="#sale-icon-logout"/></svg>Đăng xuất</button>
@@ -125,69 +129,56 @@
      <symbol id="ops-icon-check" viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></symbol>
      <symbol id="ops-icon-results" viewBox="0 0 24 24"><path d="M5 20v-5m7 5V9m7 11V4"/></symbol>
      <symbol id="ops-icon-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></symbol>
-     <symbol id="ops-icon-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol>
-     <symbol id="ops-icon-logout" viewBox="0 0 24 24"><path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5m4-4 4-4-4-4m4 4H8"/></symbol>
    </svg>
-   <aside class="operations-sidebar">
-     <div class="operations-brand"><span class="operations-brand-icon"><svg class="ops-icon" aria-hidden="true"><use href="#ops-icon-calendar"/></svg></span><strong>Lịch phỏng vấn</strong></div>
-     <p class="operations-sidebar-label">CTV Vận hành</p>
-     <nav class="operations-menu" aria-label="Màn hình CTV">
-       <a id="operations-bookings-link" href="#van-hanh"><svg class="ops-icon" aria-hidden="true"><use href="#ops-icon-calendar"/></svg>Lịch phỏng vấn</a>
-       <a id="operations-capacity-link" href="#van-hanh-ca"><svg class="ops-icon" aria-hidden="true"><use href="#ops-icon-people"/></svg>Ca giáo viên đăng ký</a>
-     </nav>
-     <div class="operations-account">
-       <div><span><svg class="ops-icon" aria-hidden="true"><use href="#ops-icon-user"/></svg></span>CTV Vận hành</div>
-       <button type="button" id="operations-logout"><svg class="ops-icon" aria-hidden="true"><use href="#ops-icon-logout"/></svg>Đăng xuất</button>
-       <p class="message error" id="operations-account-message" role="status"></p>
-     </div>
-   </aside>
-   <div class="operations-workspace">
-     <div class="operations-intro">
+   <div class="sale-intro">
+     <span class="sale-feature-icon"><svg class="sale-icon" aria-hidden="true"><use id="operations-title-icon" href="#ops-icon-calendar"/></svg></span>
+     <div>
        <h1 id="operations-title">Lịch phỏng vấn</h1>
        <p id="operations-description">Theo dõi và xử lý lịch phỏng vấn đã đặt.</p>
      </div>
-     <div id="operations-bookings">
-       <section class="operations-stats" aria-label="Tổng quan lịch phỏng vấn">
-         <div class="operations-stat"><span class="operations-stat-icon"><svg class="ops-icon" aria-hidden="true"><use href="#ops-icon-calendar"/></svg></span><div>Tổng lịch<strong id="operations-total">0</strong></div></div>
-         <div class="operations-stat"><span class="operations-stat-icon is-pending"><svg class="ops-icon" aria-hidden="true"><use href="#ops-icon-clock"/></svg></span><div>Chờ xác nhận<strong id="operations-pending">0</strong></div></div>
-         <div class="operations-stat"><span class="operations-stat-icon is-confirmed"><svg class="ops-icon" aria-hidden="true"><use href="#ops-icon-check"/></svg></span><div>Đã xác nhận<strong id="operations-confirmed">0</strong></div></div>
-         <div class="operations-stat"><span class="operations-stat-icon is-result"><svg class="ops-icon" aria-hidden="true"><use href="#ops-icon-results"/></svg></span><div>Đã có kết quả<strong id="operations-result">0</strong></div></div>
-       </section>
-       <section class="operations-panel" aria-labelledby="operations-list-title">
-         <div class="operations-heading">
-           <h2 id="operations-list-title">Danh sách phỏng vấn</h2>
-           <div class="operations-filters">
-             <label class="operations-search"><svg class="ops-icon" aria-hidden="true"><use href="#ops-icon-search"/></svg><input type="search" id="operations-search" aria-label="Tìm theo tên hoặc số điện thoại" placeholder="Tìm ứng viên…" autocomplete="off"></label>
-             <select id="status-filter" aria-label="Lọc theo trạng thái"><option value="">Tất cả trạng thái</option><option value="new">Chờ xác nhận</option><option value="confirmed">Xác nhận phỏng vấn</option><option value="cancelled">Hủy</option><option value="false">False</option><option value="result_ready">Đã có kết quả</option></select>
-           </div>
-         </div>
-         <p class="message" role="status" id="operations-message"></p>
-         <div class="operations-table-wrap">
-           <table class="operations-table" aria-labelledby="operations-list-title">
-             <colgroup><col class="operations-col-name"><col class="operations-col-slot"><col class="operations-col-program"><col class="operations-col-status"><col class="operations-col-action"></colgroup>
-             <thead><tr><th scope="col">Ứng viên</th><th scope="col">Lịch hẹn</th><th scope="col">Chương trình</th><th scope="col">Trạng thái</th><th scope="col">Thao tác</th></tr></thead>
-             <tbody id="operations-records"></tbody>
-           </table>
-         </div>
-       </section>
-     </div>
-     <section class="operations-panel" id="operations-capacity" aria-labelledby="operations-title" hidden>
+   </div>
+   <p class="message error operations-account-message" id="operations-account-message" role="status"></p>
+   <div id="operations-bookings">
+     <section class="operations-stats" aria-label="Tổng quan lịch phỏng vấn">
+       <div class="operations-stat"><span class="operations-stat-icon"><svg class="ops-icon" aria-hidden="true"><use href="#ops-icon-calendar"/></svg></span><div>Tổng lịch<strong id="operations-total">0</strong></div></div>
+       <div class="operations-stat"><span class="operations-stat-icon is-pending"><svg class="ops-icon" aria-hidden="true"><use href="#ops-icon-clock"/></svg></span><div>Chờ xác nhận<strong id="operations-pending">0</strong></div></div>
+       <div class="operations-stat"><span class="operations-stat-icon is-confirmed"><svg class="ops-icon" aria-hidden="true"><use href="#ops-icon-check"/></svg></span><div>Đã xác nhận<strong id="operations-confirmed">0</strong></div></div>
+       <div class="operations-stat"><span class="operations-stat-icon is-result"><svg class="ops-icon" aria-hidden="true"><use href="#ops-icon-results"/></svg></span><div>Đã có kết quả<strong id="operations-result">0</strong></div></div>
+     </section>
+     <section class="sale-card operations-panel" aria-labelledby="operations-list-title">
        <div class="operations-heading">
-         <h2>Sức chứa theo ca</h2>
-         <div class="capacity-controls">
-           <select id="capacity-day" aria-label="Ngày phỏng vấn"><option value="">Tất cả ngày</option></select>
-           <button id="capacity-refresh" class="primary" type="button">Làm mới</button>
+         <h2 id="operations-list-title" class="sale-section-title"><span><svg class="sale-icon" aria-hidden="true"><use href="#ops-icon-calendar"/></svg></span>Danh sách phỏng vấn</h2>
+         <div class="operations-filters">
+           <label class="operations-search"><svg class="ops-icon" aria-hidden="true"><use href="#ops-icon-search"/></svg><input type="search" id="operations-search" aria-label="Tìm theo tên hoặc số điện thoại" placeholder="Tìm ứng viên…" autocomplete="off"></label>
+           <select id="status-filter" aria-label="Lọc theo trạng thái"><option value="">Tất cả trạng thái</option><option value="new">Chờ xác nhận</option><option value="confirmed">Xác nhận phỏng vấn</option><option value="cancelled">Hủy</option><option value="false">False</option><option value="result_ready">Đã có kết quả</option></select>
          </div>
        </div>
-       <p class="message" id="capacity-message" role="status"></p>
-       <div class="grid capacity-grid" id="capacity-grid" hidden tabindex="0" aria-label="Số lượt đặt theo ca giáo viên">
-         <table>
-           <thead><tr><th scope="col">Ngày</th><th scope="col">Khung giờ</th><th scope="col">GV đăng ký</th><th scope="col">Lượt mở</th><th scope="col">Đang giữ chỗ</th><th scope="col">Lượt còn</th><th scope="col">Trạng thái</th></tr></thead>
-           <tbody id="capacity-rows"></tbody>
+       <p class="message" role="status" id="operations-message"></p>
+       <div class="operations-table-wrap">
+         <table class="operations-table" aria-labelledby="operations-list-title">
+           <colgroup><col class="operations-col-name"><col class="operations-col-slot"><col class="operations-col-program"><col class="operations-col-status"><col class="operations-col-action"></colgroup>
+           <thead><tr><th scope="col">Ứng viên</th><th scope="col">Lịch hẹn</th><th scope="col">Chương trình</th><th scope="col">Trạng thái</th><th scope="col">Thao tác</th></tr></thead>
+           <tbody id="operations-records"></tbody>
          </table>
        </div>
      </section>
    </div>
+   <section class="sale-card operations-panel" id="operations-capacity" aria-labelledby="operations-title" hidden>
+     <div class="operations-heading">
+       <h2 class="sale-section-title"><span><svg class="sale-icon" aria-hidden="true"><use href="#ops-icon-people"/></svg></span>Sức chứa theo ca</h2>
+       <div class="capacity-controls">
+         <select id="capacity-day" aria-label="Ngày phỏng vấn"><option value="">Tất cả ngày</option></select>
+         <button id="capacity-refresh" class="primary" type="button">Làm mới</button>
+       </div>
+     </div>
+     <p class="message" id="capacity-message" role="status"></p>
+     <div class="grid capacity-grid" id="capacity-grid" hidden tabindex="0" aria-label="Số lượt đặt theo ca giáo viên">
+       <table>
+         <thead><tr><th scope="col">Ngày</th><th scope="col">Khung giờ</th><th scope="col">GV đăng ký</th><th scope="col">Lượt mở</th><th scope="col">Đang giữ chỗ</th><th scope="col">Lượt còn</th><th scope="col">Trạng thái</th></tr></thead>
+         <tbody id="capacity-rows"></tbody>
+       </table>
+     </div>
+   </section>
  </div>
 </main>
 <script src="booking.js" defer></script>

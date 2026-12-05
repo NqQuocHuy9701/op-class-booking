@@ -15,6 +15,7 @@ let schedule = []
 let capacitySlots = []
 let capacityDeltas = new Map()
 let capacityRequest = null
+const expandedOperations = new Set()
 let role = null
 let sessionRevision = 0
 
@@ -62,7 +63,7 @@ function statusBadge(booking) {
   return badge
 }
 
-function appendHistoryDetails(container, booking) {
+function appendHistoryDetails(container, booking, timeline = null) {
   const status = bookingStatus(booking)
   const times = [
     ['Giờ đặt lịch', booking.createdAt],
@@ -92,8 +93,9 @@ function appendHistoryDetails(container, booking) {
         + (event.cancelReason ? ' · ' + event.cancelReason : '')
       list.append(entry)
     }
+    if (timeline) history.open = true
     history.append(summary, list)
-    container.append(history)
+    ;(timeline ?? container).append(history)
   }
 }
 
@@ -137,96 +139,191 @@ function renderHistory(bookings) {
   }
 }
 
+function operationsSearchText(value) {
+  return String(value ?? '').normalize('NFD').replace(/\p{Mark}/gu, '').toLowerCase().replaceAll('đ', 'd')
+}
+
 function renderOperations(bookings) {
   const filter = get('status-filter').value
+  const query = get('operations-search').value.trim()
+  const nameQuery = operationsSearchText(query)
+  const phoneQuery = /^[+\d\s().-]+$/.test(query) ? query.replace(/\D/g, '') : ''
+  const counts = {new: 0, confirmed: 0, result_ready: 0}
   const records = get('operations-records')
-  const shown = [...bookings].reverse().filter(booking => !filter || bookingStatus(booking) === filter)
-  records.replaceChildren()
-  get('operations-count').textContent = '(' + shown.length + ')'
-  if (!shown.length) {
-    const empty = document.createElement('p')
-    empty.textContent = filter ? 'Không có lịch nào ở trạng thái này.' : 'Sale chưa đặt lịch phỏng vấn nào.'
-    records.append(empty)
-  }
-  for (const booking of shown) {
-    const row = document.createElement('article')
-    row.className = 'record operations-row'
-    const info = document.createElement('div')
-    info.className = 'record-info'
+  const rows = document.createDocumentFragment()
+
+  for (const booking of [...bookings].reverse()) {
+    const status = bookingStatus(booking)
+    if (status in counts) counts[status]++
+    if (filter && status !== filter) continue
+    if (query && !operationsSearchText(booking.student).includes(nameQuery)
+      && !(phoneQuery && String(booking.phone ?? '').replace(/\D/g, '').includes(phoneQuery))) continue
+
+    const row = document.createElement('tr')
+    row.className = 'operations-record'
+    const candidate = document.createElement('th')
+    candidate.scope = 'row'
     const name = document.createElement('strong')
-    name.textContent = booking.student + ' · ' + booking.phone + ' '
-    name.append(statusBadge(booking))
-    const details = document.createElement('span')
-    details.textContent = slotText(booking) + ' · ' + booking.program + ' · GV ' + booking.teacher
-    info.append(name, details)
+    name.textContent = booking.student
+    const phone = document.createElement('span')
+    phone.textContent = booking.phone
+    candidate.append(name, phone)
+
+    const appointment = document.createElement('td')
+    appointment.dataset.label = 'Lịch hẹn'
+    appointment.textContent = slotText(booking)
+    const program = document.createElement('td')
+    program.dataset.label = 'Chương trình'
+    program.textContent = booking.program
+    const statusCell = document.createElement('td')
+    statusCell.dataset.label = 'Trạng thái'
+    const badge = statusBadge(booking)
+    if (status === 'new') badge.textContent = 'Chờ xác nhận'
+    statusCell.append(badge)
+    const action = document.createElement('td')
+    action.className = 'operations-action'
+
+    const panel = document.createElement('tr')
+    panel.className = 'operations-detail'
+    panel.id = 'operation-detail-' + booking.id
+    panel.hidden = !expandedOperations.has(booking.id)
+    row.classList.toggle('is-expanded', !panel.hidden)
+    const toggle = document.createElement('button')
+    toggle.type = 'button'
+    toggle.id = 'operation-toggle-' + booking.id
+    toggle.className = 'operations-detail-button'
+    toggle.textContent = 'Chi tiết'
+    toggle.setAttribute('aria-label', 'Chi tiết lịch của ' + booking.student)
+    toggle.setAttribute('aria-controls', panel.id)
+    toggle.setAttribute('aria-expanded', String(!panel.hidden))
+    toggle.addEventListener('click', () => {
+      panel.hidden = !panel.hidden
+      if (panel.hidden) expandedOperations.delete(booking.id)
+      else expandedOperations.add(booking.id)
+      row.classList.toggle('is-expanded', !panel.hidden)
+      toggle.setAttribute('aria-expanded', String(!panel.hidden))
+    })
+    action.append(toggle)
+    row.append(candidate, appointment, program, statusCell, action)
+
+    const content = document.createElement('td')
+    content.colSpan = 5
+    const details = document.createElement('div')
+    details.className = 'operations-detail-body'
+    const info = document.createElement('div')
+    info.className = 'operations-history'
+    if (!booking.statusHistory?.length) {
+      const title = document.createElement('h3')
+      title.textContent = 'Lịch sử trạng thái'
+      const empty = document.createElement('p')
+      empty.textContent = 'Chưa có lần chuyển trạng thái.'
+      info.append(title, empty)
+    }
+    const metadata = document.createElement('div')
+    metadata.className = 'operations-metadata'
+    const teacher = document.createElement('span')
+    teacher.textContent = 'Giáo viên: ' + booking.teacher + ' · ' + booking.duration + ' phút'
+    metadata.append(teacher)
     if (booking.note) {
       const note = document.createElement('span')
       note.textContent = 'Ghi chú: ' + booking.note
-      info.append(note)
+      metadata.append(note)
     }
-    appendHistoryDetails(info, booking)
-    row.append(info)
-    const editor = document.createElement('form')
-    const label = document.createElement('label')
-    label.textContent = 'Chuyển trạng thái'
-    const select = document.createElement('select')
-    select.required = true
-    select.setAttribute('aria-label', 'Chuyển trạng thái lịch của ' + booking.student)
-    select.append(new Option('Chọn trạng thái', ''))
-    const options = updateStatuses.filter(status => status !== bookingStatus(booking))
-    for (const status of options) {
-      select.append(new Option(statusLabels[status], status))
-    }
-    label.append(select)
-    const reasonLabel = document.createElement('label')
-    reasonLabel.textContent = 'Lý do hủy'
-    reasonLabel.hidden = true
-    const reason = document.createElement('textarea')
-    reason.rows = 2
-    reason.maxLength = 500
-    reason.disabled = true
-    reasonLabel.append(reason)
-    select.addEventListener('change', () => {
-      const cancelling = select.value === 'cancelled'
-      reasonLabel.hidden = !cancelling
-      reason.disabled = !cancelling
-      reason.required = cancelling
-      reason.setCustomValidity('')
-    })
-    reason.addEventListener('input', () => reason.setCustomValidity(''))
-    const save = document.createElement('button')
-    save.type = 'submit'
-    save.className = 'primary'
-    save.textContent = 'Cập nhật'
-    editor.append(label, reasonLabel, save)
-    editor.addEventListener('submit', async (event) => {
-      event.preventDefault()
-      const status = select.value
-      if (!options.includes(status)) return
-      const cancelReason = reason.value.trim()
-      if (status === 'cancelled' && !cancelReason) {
-        reason.setCustomValidity('Vui lòng nhập lý do hủy.')
-        reason.reportValidity()
-        return
-      }
-      save.disabled = true
-      const message = get('operations-message')
-      try {
-        await api('bookings/status', {id: booking.id, status, cancelReason})
-        message.textContent = 'Đã cập nhật lịch của ' + booking.student + ' sang ' + statusLabels[status] + '.'
-        message.classList.remove('error')
-        await loadBookings()
-        get('status-filter').focus()
-      } catch (error) {
-        message.textContent = error.message
-        message.classList.add('error')
-      } finally {
-        save.disabled = false
-      }
-    })
-    row.append(editor)
-    records.append(row)
+    appendHistoryDetails(metadata, booking, info)
+    info.append(metadata)
+    details.append(info, createOperationsEditor(booking, status))
+    content.append(details)
+    panel.append(content)
+    rows.append(row, panel)
   }
+
+  get('operations-total').textContent = bookings.length
+  get('operations-pending').textContent = counts.new
+  get('operations-confirmed').textContent = counts.confirmed
+  get('operations-result').textContent = counts.result_ready
+
+  if (!rows.childElementCount) {
+    const empty = document.createElement('tr')
+    empty.className = 'operations-empty'
+    const cell = document.createElement('td')
+    cell.colSpan = 5
+    cell.textContent = filter || query ? 'Không tìm thấy lịch phù hợp.' : 'Sale chưa đặt lịch phỏng vấn nào.'
+    empty.append(cell)
+    rows.append(empty)
+  }
+  records.replaceChildren(rows)
+}
+
+function createOperationsEditor(booking, currentStatus) {
+  const editor = document.createElement('form')
+  editor.className = 'operations-editor'
+  const notice = document.createElement('p')
+  notice.className = 'message error'
+  notice.setAttribute('role', 'status')
+  const label = document.createElement('label')
+  label.textContent = 'Chuyển trạng thái'
+  const select = document.createElement('select')
+  select.required = true
+  select.setAttribute('aria-label', 'Chuyển trạng thái lịch của ' + booking.student)
+  select.append(new Option('Chọn trạng thái', ''))
+  const options = updateStatuses.filter(status => status !== currentStatus)
+  for (const status of options) {
+    select.append(new Option(statusLabels[status], status))
+  }
+  label.append(select)
+  const reasonLabel = document.createElement('label')
+  reasonLabel.textContent = 'Lý do hủy'
+  reasonLabel.hidden = true
+  const reason = document.createElement('textarea')
+  reason.rows = 2
+  reason.maxLength = 500
+  reason.disabled = true
+  reasonLabel.append(reason)
+  select.addEventListener('change', () => {
+    const cancelling = select.value === 'cancelled'
+    reasonLabel.hidden = !cancelling
+    reason.disabled = !cancelling
+    reason.required = cancelling
+    reason.setCustomValidity('')
+  })
+  reason.addEventListener('input', () => reason.setCustomValidity(''))
+  const save = document.createElement('button')
+  save.type = 'submit'
+  save.className = 'primary'
+  save.textContent = 'Cập nhật'
+  editor.append(label, save, reasonLabel, notice)
+  editor.addEventListener('submit', async (event) => {
+    event.preventDefault()
+    const status = select.value
+    if (!options.includes(status)) return
+    const cancelReason = reason.value.trim()
+    if (status === 'cancelled' && !cancelReason) {
+      reason.setCustomValidity('Vui lòng nhập lý do hủy.')
+      reason.reportValidity()
+      return
+    }
+    save.disabled = true
+    notice.textContent = ''
+    const revision = sessionRevision
+    const message = get('operations-message')
+    try {
+      await api('bookings/status', {id: booking.id, status, cancelReason})
+      if (revision !== sessionRevision) return
+      message.textContent = 'Đã cập nhật lịch của ' + booking.student + ' sang ' + statusLabels[status] + '.'
+      message.classList.remove('error')
+      await loadBookings()
+      if (revision === sessionRevision && !get('operations-bookings').hidden) {
+        const toggle = get('operation-toggle-' + booking.id)
+        if (toggle) toggle.focus()
+        else get('status-filter').focus()
+      }
+    } catch (error) {
+      if (revision === sessionRevision) notice.textContent = error.message
+    } finally {
+      save.disabled = false
+    }
+  })
+  return editor
 }
 
 function renderView() {
@@ -234,7 +331,14 @@ function renderView() {
   const hash = role === 'operations' ? (showCapacity ? '#van-hanh-ca' : '#van-hanh')
     : role === 'sale' ? '#sale' : '#dang-nhap'
   if (location.hash !== hash) history.replaceState(null, '', hash)
-  get('operations-view').hidden = role !== 'operations'
+  const isOperations = role === 'operations'
+  get('public-header').hidden = isOperations
+  get('app-main').classList.toggle('operations-main', isOperations)
+  get('operations-view').hidden = !isOperations
+  get('operations-title').textContent = showCapacity ? 'Ca giáo viên đăng ký' : 'Lịch phỏng vấn'
+  get('operations-description').textContent = showCapacity
+    ? 'Xem số giáo viên đăng ký và lượt còn đặt được theo từng khung giờ.'
+    : 'Theo dõi và xử lý lịch phỏng vấn đã đặt.'
   get('operations-bookings').hidden = showCapacity
   get('operations-capacity').hidden = !showCapacity
   const activeLink = get(showCapacity ? 'operations-capacity-link' : 'operations-bookings-link')
@@ -262,8 +366,11 @@ function showRole(nextRole) {
   fields.student.setCustomValidity('')
   fields.phone.setCustomValidity('')
   fields.note.setCustomValidity('')
+  expandedOperations.clear()
+  get('operations-search').value = ''
   get('status-filter').value = ''
   get('operations-message').textContent = ''
+  get('operations-account-message').textContent = ''
   announce('')
   get('records').replaceChildren()
   get('operations-records').replaceChildren()
@@ -367,13 +474,18 @@ async function loadBookings() {
       api('bookings'), role === 'sale' ? api('slots') : Promise.resolve([])
     ])
     if (revision !== sessionRevision) return
+    const unchanged = role === 'operations' && JSON.stringify(result) === JSON.stringify(bookings)
     bookings = result
     schedule = slots
-    refresh()
+    if (!unchanged) refresh()
   } catch (error) {
     if (revision !== sessionRevision) return
     if (role === 'sale') announce(error.message, true)
-    else get('operations-message').textContent = error.message
+    else {
+      const message = get('operations-message')
+      message.textContent = error.message
+      message.classList.add('error')
+    }
   }
 }
 
@@ -553,16 +665,18 @@ login.addEventListener('submit', async (event) => {
   }
 })
 
-get('logout').addEventListener('click', async () => {
+async function logout() {
   try {
     await api('logout', {})
     showRole(null)
     login.elements.code.focus()
   } catch (error) {
-    const message = role === 'sale' ? get('message') : get('operations-message')
+    const message = role === 'sale' ? get('message') : get('operations-account-message')
     message.textContent = error.message
   }
-})
+}
+get('logout').addEventListener('click', logout)
+get('operations-logout').addEventListener('click', logout)
 
 window.addEventListener('hashchange', renderView)
 window.addEventListener('focus', () => {
@@ -570,6 +684,7 @@ window.addEventListener('focus', () => {
   loadCapacity()
 })
 get('status-filter').addEventListener('change', refresh)
+get('operations-search').addEventListener('input', refresh)
 get('capacity-day').addEventListener('change', renderCapacity)
 get('capacity-refresh').addEventListener('click', loadCapacity)
 setInterval(() => {

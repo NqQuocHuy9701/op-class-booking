@@ -22,7 +22,7 @@ let capacitySlots = []
 let capacityDeltas = new Map()
 let capacityRequest = null
 let operationsExportRequest = null
-const expandedOperations = new Set()
+let expandedOperationId = null
 let role = null
 let sessionRevision = 0
 
@@ -221,6 +221,7 @@ function renderOperations(bookings) {
   const counts = {new: 0, confirmed: 0, result_ready: 0}
   const records = get('operations-records')
   const rows = document.createDocumentFragment()
+  let collapseExpanded = null
 
   for (const booking of [...bookings].reverse()) {
     const status = bookingStatus(booking)
@@ -245,10 +246,18 @@ function renderOperations(bookings) {
     const program = document.createElement('td')
     program.dataset.label = 'Chương trình'
     program.textContent = booking.program
-    if (bookingStatus(booking) !== 'cancelled') {
+    const teacherName = booking.assignedTeacher?.name
+    if (status !== 'cancelled') {
       const assigned = document.createElement('small')
       assigned.className = 'operations-assigned-teacher'
-      assigned.textContent = booking.assignedTeacher?.name ?? 'Chưa phân công'
+      if (teacherName) {
+        const teacher = document.createElement('strong')
+        teacher.className = 'operations-teacher-name'
+        teacher.textContent = teacherName
+        assigned.append(teacher)
+      } else {
+        assigned.textContent = 'Chưa phân công'
+      }
       program.append(assigned)
     }
     const statusCell = document.createElement('td')
@@ -262,8 +271,6 @@ function renderOperations(bookings) {
     const panel = document.createElement('tr')
     panel.className = 'operations-detail'
     panel.id = 'operation-detail-' + booking.id
-    panel.hidden = !expandedOperations.has(booking.id)
-    row.classList.toggle('is-expanded', !panel.hidden)
     const assignment = createOperationsAssignment(booking)
     const toggle = document.createElement('button')
     toggle.type = 'button'
@@ -272,16 +279,24 @@ function renderOperations(bookings) {
     toggle.textContent = 'Chi tiết'
     toggle.setAttribute('aria-label', 'Chi tiết lịch của ' + booking.student)
     toggle.setAttribute('aria-controls', panel.id)
-    toggle.setAttribute('aria-expanded', String(!panel.hidden))
+    function setExpanded(expanded) {
+      panel.hidden = !expanded
+      row.classList.toggle('is-expanded', expanded)
+      toggle.setAttribute('aria-expanded', String(expanded))
+    }
+    const collapse = () => setExpanded(false)
+    setExpanded(booking.id === expandedOperationId)
+    if (!panel.hidden) collapseExpanded = collapse
     toggle.addEventListener('click', () => {
-      panel.hidden = !panel.hidden
-      if (panel.hidden) expandedOperations.delete(booking.id)
-      else {
-        expandedOperations.add(booking.id)
+      const opening = panel.hidden
+      collapseExpanded?.()
+      expandedOperationId = opening ? booking.id : null
+      collapseExpanded = opening ? collapse : null
+      if (opening) {
+        setExpanded(true)
         assignment.load()
+        toggle.scrollIntoView({block: 'nearest', inline: 'nearest'})
       }
-      row.classList.toggle('is-expanded', !panel.hidden)
-      toggle.setAttribute('aria-expanded', String(!panel.hidden))
     })
     action.append(toggle)
     row.append(candidate, appointment, program, statusCell, action)
@@ -302,7 +317,16 @@ function renderOperations(bookings) {
     const metadata = document.createElement('div')
     metadata.className = 'operations-metadata'
     const teacher = document.createElement('span')
-    teacher.textContent = 'Giáo viên: ' + (booking.assignedTeacher?.name ?? booking.teacher) + ' · ' + booking.duration + ' phút'
+    teacher.append('Giáo viên: ')
+    if (teacherName) {
+      const assigned = document.createElement('strong')
+      assigned.className = 'operations-teacher-name'
+      assigned.textContent = teacherName
+      teacher.append(assigned)
+    } else {
+      teacher.append(booking.teacher)
+    }
+    teacher.append(' · ' + booking.duration + ' phút')
     metadata.append(teacher)
     if (booking.note) {
       const note = document.createElement('span')
@@ -352,8 +376,6 @@ function createOperationsAssignment(booking) {
   const save = document.createElement('button')
   save.type = 'submit'
   save.className = 'primary'
-  save.textContent = 'Lưu phân công'
-  save.disabled = true
   const notice = document.createElement('p')
   notice.className = 'message'
   notice.setAttribute('role', 'status')
@@ -372,7 +394,9 @@ function createOperationsAssignment(booking) {
   let saving = false
   const updateSave = () => {
     save.disabled = select.disabled || saving || select.value === assignedCode
+    save.textContent = saving ? 'Đang lưu…' : 'Lưu phân công'
   }
+  updateSave()
   async function load() {
     if (loading || saving) return
     const revision = sessionRevision
@@ -580,7 +604,7 @@ function showRole(nextRole) {
   fields.student.setCustomValidity('')
   fields.phone.setCustomValidity('')
   fields.note.setCustomValidity('')
-  expandedOperations.clear()
+  expandedOperationId = null
   get('operations-search').value = ''
   get('status-filter').value = ''
   operationsExportRequest = null

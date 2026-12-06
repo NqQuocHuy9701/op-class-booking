@@ -257,9 +257,17 @@ main{padding-block:36px 56px}.intro{margin-bottom:26px}h1{font-size:clamp(2rem,5
 .operations-assignment-history ul { margin-top: 0; }
 .operations-assigned-teacher {
   display: block;
-  margin-top: 3px;
+  margin-top: 4px;
   color: var(--ops-muted);
   font-size: .875rem;
+  overflow-wrap: anywhere;
+}
+.operations-teacher-name { color: #153e8b; font-weight: 750; }
+.operations-assigned-teacher .operations-teacher-name {
+  display: inline-block;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: #e5efff;
 }
 .operations-detail-controls {
   display: grid;
@@ -284,6 +292,19 @@ main{padding-block:36px 56px}.intro{margin-bottom:26px}h1{font-size:clamp(2rem,5
 .operations-editor .primary { width: auto; }
 .operations-editor .primary:disabled,
 .capacity-controls .primary:disabled { opacity: .6; }
+.operations-assignment .primary {
+  min-height: 44px;
+  padding-inline: 15px;
+  background: #ba3b00;
+  color: #fff;
+  font-size: .9rem;
+}
+.operations-panel .operations-assignment .primary:hover:not(:disabled) { background: #9e3200; }
+.operations-assignment .primary:disabled {
+  opacity: 1;
+  background: #e1e9f5;
+  color: #445777;
+}
 .operations-table .operations-empty td { padding: 26px 12px; text-align: center; color: var(--ops-muted); }
 .operations-panel .capacity-grid { border: 1px solid var(--ops-border); }
 .operations-panel .capacity-grid table { font-size: .9rem; }

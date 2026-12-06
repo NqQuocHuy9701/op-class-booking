@@ -91,7 +91,8 @@ def app(environ, respond):
             request.database_error(error)
         else:
             server.HOSTED = True
-            if method == "GET" and path in ("/api/session", "/api/slots", "/api/bookings", "/api/operations/slots"):
+            if method == "GET" and path in ("/api/session", "/api/slots", "/api/bookings",
+                                             "/api/operations/slots", "/api/teacher/updates"):
                 request.do_GET()
             elif method == "POST":
                 request.do_POST()

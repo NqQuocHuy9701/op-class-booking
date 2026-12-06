@@ -225,6 +225,18 @@ class Handler(SimpleHTTPRequestHandler):
             session = self.session()
             return self.reply(200, {"role": session[0] if session else None,
                                     "canIssueCodes": bool(session and session[2] == operations_admin())})
+
+        if path == "/api/teacher/updates":
+            session = self.session()
+            if not session or session[0] != "teacher":
+                return self.reply(403 if session else 401, {"error": "Bạn không có quyền xem cập nhật lịch giáo viên."})
+            key = os.environ.get("SUPABASE_PUBLISHABLE_KEY", "").strip()
+            if not SUPABASE or not key.startswith("sb_publishable_"):
+                return self.reply(200, None)
+            topic = SUPABASE.call("teacher_update_topic", p_actor=session[2])
+            if not topic:
+                return self.reply(200, None)
+            return self.reply(200, {"origin": SUPABASE.origin, "key": key, "topic": topic})
         if path in {"/api/slots", "/api/operations/slots"}:
             operations = path == "/api/operations/slots"
             expected = "operations" if operations else "sale"

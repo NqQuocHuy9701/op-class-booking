@@ -27,8 +27,12 @@ let role = null
 let sessionRevision = 0
 let bookingsRevision = 0
 let loadingBookings = false
+let stopTeacherUpdates = null
+let teacherRefreshQueued = false
+const teacherCaseBooking = new WeakMap()
 
 async function api(path, body, download = false) {
+  const revision = sessionRevision
   const options = body === undefined ? {} : {
     method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
   }
@@ -36,7 +40,7 @@ async function api(path, body, download = false) {
   if (response.ok && download) return response
   const data = await response.json()
   if (!response.ok) {
-    if (response.status === 401 && path !== 'login') showRole(null)
+    if (response.status === 401 && path !== 'login' && revision === sessionRevision) showRole(null)
     throw Object.assign(new Error(data.error), {code: data.code})
   }
   return data
@@ -250,77 +254,94 @@ function filterTeacherCases() {
     : 'Bạn chưa có lịch được phân.'
 }
 
+function createTeacherCase(booking) {
+  const entry = get('teacher-case-template').content.firstElementChild.cloneNode(true)
+  entry.dataset.id = booking.id
+  entry.dataset.student = searchText(booking.student)
+  entry.querySelector('.teacher-case-student').textContent = booking.student
+  entry.querySelector('.teacher-case-appointment').textContent = slotText(booking) + ' · ' + booking.program
+  const note = entry.querySelector('.teacher-case-note')
+  note.hidden = !booking.note
+  note.textContent = 'Ghi chú: ' + booking.note
+  const savedAt = entry.querySelector('.teacher-case-submitted')
+  const badge = entry.querySelector('.teacher-case-status')
+  const editor = entry.querySelector('form')
+  const text = editor.querySelector('textarea')
+  const submit = editor.querySelector('button')
+  const errorMessage = editor.querySelector('.message')
+  const updateButton = () => {
+    submit.disabled = text.disabled || !text.value.trim() || text.value.trim() === booking.teacherResult?.text
+  }
+  function showResult() {
+    const result = booking.teacherResult
+    entry.dataset.status = result ? 'sent' : 'pending'
+    badge.dataset.status = entry.dataset.status
+    badge.textContent = result ? 'Đã gửi' : 'Chưa gửi'
+    savedAt.hidden = !result
+    savedAt.textContent = result ? 'Lần gửi gần nhất · ' + resultByline(result) : ''
+    text.value = result?.text ?? ''
+    submit.textContent = result ? 'Lưu chỉnh sửa' : 'Gửi kết quả'
+  }
+  showResult()
+  updateButton()
+  text.addEventListener('input', updateButton)
+  editor.addEventListener('submit', async event => {
+    event.preventDefault()
+    if (submit.disabled) return
+    const revision = sessionRevision
+    const result = text.value.trim()
+    const message = get('teacher-message')
+    message.textContent = ''
+    errorMessage.textContent = ''
+    text.disabled = true
+    editor.setAttribute('aria-busy', 'true')
+    submit.textContent = 'Đang gửi…'
+    updateButton()
+    try {
+      const saved = await api('bookings/teacher-result', {
+        id: booking.id, result, expected: booking.teacherResult?.submittedAt ?? null,
+      })
+      if (revision !== sessionRevision) return
+      Object.assign(booking, saved)
+      showResult()
+      filterTeacherCases()
+      message.classList.remove('error')
+      message.textContent = 'Đã gửi kết quả cho Sale và CTV.'
+      if (entry.hidden) get('teacher-filter').focus()
+    } catch (error) {
+      if (revision === sessionRevision) errorMessage.textContent = error.message
+    } finally {
+      text.disabled = false
+      editor.removeAttribute('aria-busy')
+      submit.textContent = booking.teacherResult ? 'Lưu chỉnh sửa' : 'Gửi kết quả'
+      updateButton()
+    if (revision === sessionRevision && teacherRefreshQueued) refreshTeacherBookings()
+    }
+  })
+  return entry
+}
+
 function renderTeacherCases() {
   const records = get('teacher-cases')
   const openId = records.querySelector('details[open]')?.dataset.id
-  const rows = document.createDocumentFragment()
-  for (const booking of [...bookings].reverse()) {
-    const entry = get('teacher-case-template').content.firstElementChild.cloneNode(true)
-    entry.dataset.id = booking.id
-    entry.dataset.student = searchText(booking.student)
-    entry.open = booking.id === openId
-    entry.querySelector('.teacher-case-student').textContent = booking.student
-    entry.querySelector('.teacher-case-appointment').textContent = slotText(booking) + ' · ' + booking.program
-    const note = entry.querySelector('.teacher-case-note')
-    note.hidden = !booking.note
-    note.textContent = 'Ghi chú: ' + booking.note
-    const savedAt = entry.querySelector('.teacher-case-submitted')
-    const badge = entry.querySelector('.teacher-case-status')
-    const editor = entry.querySelector('form')
-    const text = editor.querySelector('textarea')
-    const submit = editor.querySelector('button')
-    const errorMessage = editor.querySelector('.message')
-    const updateButton = () => {
-      submit.disabled = text.disabled || !text.value.trim() || text.value.trim() === booking.teacherResult?.text
+  const currentBookings = new Map(bookings.map(booking => [booking.id, booking]))
+  const reusable = new Map()
+  for (const entry of Array.from(records.children)) {
+    if (teacherCaseBooking.get(entry) === currentBookings.get(entry.dataset.id)) {
+      reusable.set(entry.dataset.id, entry)
+    } else {
+      entry.remove()
     }
-    function showResult() {
-      const result = booking.teacherResult
-      entry.dataset.status = result ? 'sent' : 'pending'
-      badge.dataset.status = entry.dataset.status
-      badge.textContent = result ? 'Đã gửi' : 'Chưa gửi'
-      savedAt.hidden = !result
-      savedAt.textContent = result ? 'Lần gửi gần nhất · ' + resultByline(result) : ''
-      text.value = result?.text ?? ''
-      submit.textContent = result ? 'Lưu chỉnh sửa' : 'Gửi kết quả'
-    }
-    showResult()
-    updateButton()
-    text.addEventListener('input', updateButton)
-    editor.addEventListener('submit', async event => {
-      event.preventDefault()
-      if (submit.disabled) return
-      const revision = sessionRevision
-      const result = text.value.trim()
-      const message = get('teacher-message')
-      message.textContent = ''
-      errorMessage.textContent = ''
-      text.disabled = true
-      editor.setAttribute('aria-busy', 'true')
-      submit.textContent = 'Đang gửi…'
-      updateButton()
-      try {
-        const saved = await api('bookings/teacher-result', {
-          id: booking.id, result, expected: booking.teacherResult?.submittedAt ?? null,
-        })
-        if (revision !== sessionRevision) return
-        Object.assign(booking, saved)
-        showResult()
-        filterTeacherCases()
-        message.classList.remove('error')
-        message.textContent = 'Đã gửi kết quả cho Sale và CTV.'
-        if (entry.hidden) get('teacher-filter').focus()
-      } catch (error) {
-        if (revision === sessionRevision) errorMessage.textContent = error.message
-      } finally {
-        text.disabled = false
-        editor.removeAttribute('aria-busy')
-        submit.textContent = booking.teacherResult ? 'Lưu chỉnh sửa' : 'Gửi kết quả'
-        updateButton()
-      }
-    })
-    rows.append(entry)
   }
-  records.replaceChildren(rows)
+
+  let next = records.firstElementChild
+  for (const booking of [...bookings].reverse()) {
+    const entry = reusable.get(booking.id) ?? createTeacherCase(booking)
+    teacherCaseBooking.set(entry, booking)
+    if (entry !== next) records.insertBefore(entry, next)
+    if (booking.id === openId) entry.open = true
+    next = entry.nextElementSibling
+  }
   filterTeacherCases()
 }
 
@@ -705,6 +726,9 @@ function renderView() {
 }
 
 function showRole(nextRole) {
+  stopTeacherUpdates?.()
+  stopTeacherUpdates = null
+  teacherRefreshQueued = false
   sessionRevision++
   role = nextRole
   loadingBookings = false
@@ -746,6 +770,7 @@ function showRole(nextRole) {
   get('capacity-refresh').disabled = false
   renderView()
   refresh()
+  if (role === 'teacher') stopTeacherUpdates = startTeacherUpdates()
 }
 
 function capacityKey(slot) {
@@ -837,6 +862,118 @@ function operationsEditing() {
     || panel?.querySelector('.operations-editor select[required]')?.value
 }
 
+function teacherSaving() {
+  return Boolean(get('teacher-cases').querySelector('form[aria-busy=true]'))
+}
+
+function refreshTeacherBookings() {
+  if (role !== 'teacher') return
+  if (loadingBookings || teacherSaving()) {
+    teacherRefreshQueued = true
+    return
+  }
+  teacherRefreshQueued = false
+  loadBookings(true)
+}
+
+function startTeacherUpdates() {
+  let stopped = false
+  let joined = false
+  let disconnect
+  let reconnect
+  let lastRead = Date.now()
+
+  const read = () => {
+    lastRead = Date.now()
+    refreshTeacherBookings()
+  }
+  const poll = setInterval(() => {
+    if (!document.hidden && Date.now() - lastRead >= (joined ? 45000 : 3000)) read()
+  }, 3000)
+  const onVisibility = () => {
+    if (!document.hidden) read()
+  }
+  document.addEventListener('visibilitychange', onVisibility)
+
+  function connect(config) {
+    if (stopped) return
+    const endpoint = new URL('/realtime/v1/websocket', config.origin)
+    endpoint.protocol = 'wss:'
+    endpoint.searchParams.set('apikey', config.key)
+    endpoint.searchParams.set('vsn', '1.0.0')
+    const topic = 'realtime:' + config.topic
+    const socket = new WebSocket(endpoint)
+    const joinTimeout = setTimeout(() => socket.close(), 8000)
+    let heartbeat
+    let heartbeatRef
+    let nextRef = 1
+    const send = (topic, event, payload, ref, joinRef = null) => {
+      socket.send(JSON.stringify({topic, event, payload, ref, join_ref: joinRef}))
+    }
+    disconnect = () => {
+      clearTimeout(joinTimeout)
+      clearInterval(heartbeat)
+      socket.close()
+    }
+    socket.addEventListener('open', () => {
+      if (stopped) return
+      send(topic, 'phx_join', {
+        config: {broadcast: {ack: false, self: false}, presence: {enabled: false}, postgres_changes: [], private: false},
+      }, '1', '1')
+      heartbeat = setInterval(() => {
+        if (heartbeatRef || socket.readyState !== WebSocket.OPEN) {
+          socket.close()
+          return
+        }
+        heartbeatRef = String(++nextRef)
+        send('phoenix', 'heartbeat', {}, heartbeatRef)
+      }, 24000)
+    })
+    socket.addEventListener('message', ({data}) => {
+      if (stopped || typeof data !== 'string') return
+      let message
+      try {
+        message = JSON.parse(data)
+      } catch {
+        return
+      }
+      if (message.topic === 'phoenix' && message.ref === heartbeatRef) heartbeatRef = null
+      if (message.topic !== topic) return
+      if (message.event === 'phx_reply' && message.ref === '1') {
+        if (message.payload?.status !== 'ok') {
+          socket.close()
+          return
+        }
+        clearTimeout(joinTimeout)
+        joined = true
+        read()
+      }
+      if (message.event === 'phx_error' || message.event === 'phx_close') socket.close()
+      if (joined && message.event === 'broadcast' && message.payload?.event === 'assignments_changed') read()
+    })
+    socket.addEventListener('close', () => {
+      clearTimeout(joinTimeout)
+      clearInterval(heartbeat)
+      joined = false
+      if (!stopped) reconnect = setTimeout(() => connect(config), 5000)
+    })
+  }
+
+  api('teacher/updates').then(config => {
+    if (config && !stopped) connect(config)
+  }).catch(() => {
+    // The scheduled refresh remains available when the live connection cannot start.
+  })
+
+  return () => {
+    stopped = true
+    clearInterval(poll)
+    clearTimeout(reconnect)
+    document.removeEventListener('visibilitychange', onVisibility)
+    disconnect?.()
+  }
+}
+
 async function loadBookings(background = false) {
   if (!role || (background && (loadingBookings || (role === 'operations' && operationsEditing())))) return
   const revision = sessionRevision
@@ -848,9 +985,21 @@ async function loadBookings(background = false) {
     ])
     if (revision !== sessionRevision || request !== bookingsRevision) return
     if (background && role === 'operations' && operationsEditing()) return
+    if (role === 'teacher' && teacherSaving()) {
+      teacherRefreshQueued = true
+      return
+    }
     const changed = JSON.stringify(result) !== JSON.stringify(bookings)
     const slotsChanged = slots && JSON.stringify(slots) !== JSON.stringify(schedule)
-    bookings = result
+    if (role === 'teacher') {
+      const prior = new Map(bookings.map(booking => [booking.id, booking]))
+      bookings = result.map(booking => {
+        const existing = prior.get(booking.id)
+        return JSON.stringify(existing) === JSON.stringify(booking) ? existing : booking
+      })
+    } else {
+      bookings = result
+    }
     if (slots) schedule = slots
     if (changed || slotsChanged || (role === 'sale' && !background)) refresh()
   } catch (error) {
@@ -862,7 +1011,10 @@ async function loadBookings(background = false) {
       message.classList.add('error')
     }
   } finally {
-    if (revision === sessionRevision && request === bookingsRevision) loadingBookings = false
+    if (revision === sessionRevision && request === bookingsRevision) {
+      loadingBookings = false
+      if (teacherRefreshQueued) refreshTeacherBookings()
+    }
   }
 }
 
@@ -1087,7 +1239,8 @@ get('logout').addEventListener('click', logout)
 
 window.addEventListener('hashchange', renderView)
 window.addEventListener('focus', () => {
-  if (role !== 'teacher' && (role !== 'operations' || !operationsEditing())) loadBookings()
+  if (role === 'teacher') refreshTeacherBookings()
+  else if (role !== 'operations' || !operationsEditing()) loadBookings()
   loadCapacity()
 })
 get('operations-export').addEventListener('click', async () => {
@@ -1133,7 +1286,7 @@ get('operations-search').addEventListener('input', refresh)
 get('teacher-search').addEventListener('input', filterTeacherCases)
 get('teacher-filter').addEventListener('change', filterTeacherCases)
 get('teacher-refresh').addEventListener('click', async () => {
-  if (role !== 'teacher' || get('teacher-cases').querySelector('form[aria-busy=true]')) return
+  if (role !== 'teacher' || teacherSaving()) return
   const button = get('teacher-refresh')
   const revision = sessionRevision
   get('teacher-message').textContent = ''

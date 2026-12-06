@@ -13,6 +13,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Lock
 from urllib.parse import urlsplit
+from booking_export import STATUS_LABELS, XLSX_CONTENT_TYPE, export_interviews
 from supabase_db import SupabaseDB, SupabaseError
 
 ROOT = Path(__file__).resolve().parent
@@ -115,12 +116,16 @@ class Handler(SimpleHTTPRequestHandler):
         super().end_headers()
 
     def reply(self, status, data, cookie=None):
-        body = json.dumps(data, ensure_ascii=False).encode()
+        headers = (("Set-Cookie", cookie),) if cookie else ()
+        self.reply_bytes(status, json.dumps(data, ensure_ascii=False).encode(),
+                         "application/json; charset=utf-8", headers)
+
+    def reply_bytes(self, status, body, content_type, headers=()):
         self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
-        if cookie:
-            self.send_header("Set-Cookie", cookie)
+        for name, value in headers:
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(body)
 
@@ -216,25 +221,28 @@ class Handler(SimpleHTTPRequestHandler):
             session = self.session()
             if not session:
                 return self.reply(401, {"error": "Vui lòng đăng nhập."})
-            if SUPABASE:
-                return self.reply(200, SUPABASE.call("list", p_actor=session[2]))
-            with closing(sqlite3.connect(DB)) as db:
-                rows = db.execute("SELECT payload FROM bookings ORDER BY rowid").fetchall()
-            bookings = []
-            for (payload,) in rows:
-                booking = json.loads(payload)
-                owner = booking.pop("owner", code_key(CODES["sale"]))
-                booking.pop("assignmentHistory", None)
-                if session[0] == "sale":
-                    booking.pop("assignedTeacher", None)
-                    if session[2] != owner:
-                        booking = {field: booking[field] for field in ("date", "start", "end", "teacher")}
-                        booking["occupied"] = True
-                bookings.append(booking)
-            return self.reply(200, bookings)
+            return self.reply(200, self.booking_records(session))
         if path not in {"/", "/index.html", "/style.css", "/booking.js", "/vuihoc-logo.png"}:
             return self.send_error(404)
         super().do_GET()
+
+    def booking_records(self, session):
+        if SUPABASE:
+            return SUPABASE.call("list", p_actor=session[2])
+        with closing(sqlite3.connect(DB)) as db:
+            rows = db.execute("SELECT payload FROM bookings ORDER BY rowid").fetchall()
+        bookings = []
+        for (payload,) in rows:
+            booking = json.loads(payload)
+            owner = booking.pop("owner", code_key(CODES["sale"]))
+            booking.pop("assignmentHistory", None)
+            if session[0] == "sale":
+                booking.pop("assignedTeacher", None)
+                if session[2] != owner:
+                    booking = {field: booking[field] for field in ("date", "start", "end", "teacher")}
+                    booking["occupied"] = True
+            bookings.append(booking)
+        return bookings
 
     def do_HEAD(self):
         if urlsplit(self.path).path not in {"/", "/index.html", "/style.css", "/booking.js", "/vuihoc-logo.png"}:
@@ -315,7 +323,7 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.reply(409, {"error": "Namecode này đã được sử dụng. Hãy chọn mã khác."})
             return self.reply(201, {})
         if path in {"/api/bookings", "/api/bookings/status", "/api/bookings/assignment",
-                    "/api/operations/teacher-options"}:
+                    "/api/operations/teacher-options", "/api/operations/bookings/export"}:
             session = self.session()
             if not session:
                 return self.reply(401, {"error": "Vui lòng đăng nhập."})
@@ -326,8 +334,23 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.create_booking(body, session[2])
             if path == "/api/bookings/status":
                 return self.update_status(body, session[2])
+            if path == "/api/operations/bookings/export":
+                return self.export_bookings(body, session)
             return self.booking_assignment(body, session[2], options_only=path == "/api/operations/teacher-options")
         return self.reply(404, {"error": "Không tìm thấy."})
+
+    def export_bookings(self, body, session):
+        query = body.get("query", "")
+        status = body.get("status", "")
+        if (not isinstance(query, str) or len(query) > 300 or not isinstance(status, str)
+                or (status and status not in STATUS_LABELS)):
+            return self.reply(400, {"error": "Bộ lọc xuất Excel không hợp lệ."})
+        workbook = export_interviews(self.booking_records(session), status, query.strip())
+        if workbook is None:
+            return self.reply(409, {"error": "Không có lịch phù hợp để xuất Excel."})
+        filename = f"danh-sach-phong-van-{datetime.now(VN):%Y-%m-%d}.xlsx"
+        return self.reply_bytes(200, workbook, XLSX_CONTENT_TYPE,
+                                (("Content-Disposition", f'attachment; filename="{filename}"'),))
 
     def create_booking(self, body, account):
         try:

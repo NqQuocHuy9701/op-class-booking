@@ -21,15 +21,17 @@ let schedule = []
 let capacitySlots = []
 let capacityDeltas = new Map()
 let capacityRequest = null
+let operationsExportRequest = null
 const expandedOperations = new Set()
 let role = null
 let sessionRevision = 0
 
-async function api(path, body) {
+async function api(path, body, download = false) {
   const options = body === undefined ? {} : {
     method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
   }
   const response = await fetch('/api/' + path, options)
+  if (response.ok && download) return response
   const data = await response.json()
   if (!response.ok) {
     if (response.status === 401 && path !== 'login') showRole(null)
@@ -324,6 +326,7 @@ function renderOperations(bookings) {
   get('operations-confirmed').textContent = counts.confirmed
   get('operations-result').textContent = counts.result_ready
 
+  get('operations-export').disabled = !rows.childElementCount || Boolean(operationsExportRequest)
   if (!rows.childElementCount) {
     const empty = document.createElement('tr')
     empty.className = 'operations-empty'
@@ -581,6 +584,10 @@ function showRole(nextRole) {
   expandedOperations.clear()
   get('operations-search').value = ''
   get('status-filter').value = ''
+  operationsExportRequest = null
+  get('operations-export').disabled = true
+  get('operations-export').removeAttribute('aria-busy')
+  get('operations-export-label').textContent = 'Xuất Excel'
   get('operations-message').textContent = ''
   get('operations-account-message').textContent = ''
   announce('')
@@ -921,6 +928,44 @@ window.addEventListener('hashchange', renderView)
 window.addEventListener('focus', () => {
   loadBookings()
   loadCapacity()
+})
+get('operations-export').addEventListener('click', async () => {
+  const button = get('operations-export')
+  if (role !== 'operations' || button.disabled) return
+  const request = Symbol()
+  operationsExportRequest = request
+  button.disabled = true
+  button.setAttribute('aria-busy', 'true')
+  get('operations-export-label').textContent = 'Đang xuất…'
+  const message = get('operations-message')
+  try {
+    const response = await api('operations/bookings/export', {
+      query: get('operations-search').value.trim(),
+      status: get('status-filter').value,
+    }, true)
+    const workbook = await response.blob()
+    if (operationsExportRequest !== request) return
+    const url = URL.createObjectURL(workbook)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = response.headers.get('Content-Disposition')?.match(/filename="([^"]+)"/)?.[1]
+      ?? 'danh-sach-phong-van.xlsx'
+    document.body.append(link)
+    link.click()
+    link.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  } catch (error) {
+    if (operationsExportRequest !== request) return
+    message.textContent = error.message
+    message.classList.add('error')
+  } finally {
+    if (operationsExportRequest === request) {
+      operationsExportRequest = null
+      button.disabled = !get('operations-records').querySelector('.operations-record')
+      button.removeAttribute('aria-busy')
+      get('operations-export-label').textContent = 'Xuất Excel'
+    }
+  }
 })
 get('status-filter').addEventListener('change', refresh)
 get('operations-search').addEventListener('input', refresh)

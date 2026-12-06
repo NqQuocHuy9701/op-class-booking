@@ -2,11 +2,14 @@ import json
 import tempfile
 import threading
 import unittest
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
+from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
+
+from openpyxl import load_workbook
 
 import server
 
@@ -32,7 +35,7 @@ class BookingFlow(unittest.TestCase):
         self.sale = self.login("Review", "sale")
         self.ctv = self.login("Reviewctvvh", "operations")
 
-    def request(self, path, data=None, cookie=""):
+    def request(self, path, data=None, cookie="", *, binary=False):
         request = Request(f"http://127.0.0.1:{self.http.server_port}/api/{path}",
                           None if data is None else json.dumps(data).encode(),
                           {"Content-Type": "application/json", "Cookie": cookie})
@@ -41,7 +44,8 @@ class BookingFlow(unittest.TestCase):
         except HTTPError as error:
             reply = error
         with reply:
-            return reply.status, json.load(reply), reply.headers.get("Set-Cookie", "").split(";")[0]
+            data = reply.read() if binary else json.load(reply)
+            return reply.status, data, reply.headers.get("Set-Cookie", "").split(";")[0]
 
     def login(self, code, role):
         status, data, cookie = self.request("login", dict(code=code, role=role))
@@ -176,6 +180,43 @@ class BookingFlow(unittest.TestCase):
         self.assertNotIn("actorCode", changed)
         self.assertEqual(self.request("operations/teacher-options", options, self.sale)[0], 403)
         self.assertNotIn("assignmentHistory", self.request("bookings", cookie=self.sale)[1][0])
+
+    def test_excel_export_is_ctv_only_and_preserves_filter_and_text(self):
+        route = "operations/bookings/export"
+        server.SCHEDULE.write_text(json.dumps([
+            dict(date=self.day, start=1140, end=1160, registered=3,
+                 roster=[dict(code="teacher1", name="Nguyễn Minh Anh")])
+        ]))
+        for name, phone in (("Nguyễn Dũng", "0912345678"), ("Đỗ An", "0987654321")):
+            status, booking, _ = self.request("bookings", dict(student=name, phone=phone,
+                note="=1+1", date=self.day, start=1140, duration=20,
+                program="Tiếng Anh SGK", teacher="VN"), self.sale)
+            self.assertEqual(status, 201)
+            if name == "Nguyễn Dũng":
+                self.assertEqual(self.update(booking, "confirmed")[0], 200)
+                self.assertEqual(self.request("bookings/assignment", dict(id=booking["id"], teacherCode="teacher1"), self.ctv)[0], 200)
+
+        self.assertEqual(self.request(route, {})[0], 401)
+        self.assertEqual(self.request(route, {}, self.sale)[0], 403)
+        self.assertEqual(self.request(route, dict(query="nguyen dung", status="new"), self.ctv)[0], 409)
+        status, payload, _ = self.request(route, dict(query="nguyen dung", status="confirmed"), self.ctv, binary=True)
+        self.assertEqual(status, 200)
+        with BytesIO(payload) as stream:
+            workbook = load_workbook(stream)
+            self.addCleanup(workbook.close)
+            sheet = workbook.active
+            self.assertEqual(sheet.max_row, 2)
+            self.assertEqual(sheet.freeze_panes, "A2")
+            self.assertEqual(sheet.auto_filter.ref, "A1:J2")
+            self.assertEqual(sheet["A2"].value, "Nguyễn Dũng")
+            self.assertEqual(sheet["B2"].value, "0912345678")
+            self.assertEqual(sheet["B2"].data_type, "s")
+            self.assertEqual(sheet["C2"].value.date().isoformat(), self.day)
+            self.assertEqual(sheet["D2"].value, time(19))
+            self.assertEqual(sheet["G2"].value, "Nguyễn Minh Anh")
+            self.assertEqual(sheet["I2"].value, "=1+1")
+            self.assertEqual(sheet["I2"].data_type, "s")
+        self.assertEqual(self.request(route, dict(query="0987 654 321"), self.ctv, binary=True)[0], 200)
 
     def test_old_supabase_function_reports_missing_migration(self):
         class OldDatabase:

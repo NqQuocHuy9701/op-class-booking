@@ -117,6 +117,23 @@ main{padding-block:36px 56px}.intro{margin-bottom:26px}h1{font-size:clamp(2rem,5
   width: clamp(165px, 20vw, 295px);
 }
 #status-filter { width: auto; }
+.operations-export {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 44px;
+  padding: 7px 12px;
+  color: #1045af;
+  border: 1px solid #a6bfeb;
+  border-radius: 8px;
+  background: #fff;
+  font-size: .9rem;
+  font-weight: 700;
+}
+.operations-export .ops-icon { width: 18px; height: 18px; }
+.operations-export:hover:not(:disabled) { background: #ecf4ff; }
+.operations-export:disabled { opacity: .58; }
 .operations-panel .message:not(:empty) { margin: 0 0 14px; }
 .operations-table-wrap { overflow-x: auto; }
 .operations-table { min-width: 710px; text-align: left; color: var(--ops-ink); font-size: .94rem; }

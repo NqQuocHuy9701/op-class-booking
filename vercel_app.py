@@ -49,12 +49,12 @@ class Request(server.Handler):
         # The browser deletes its encrypted session cookie at logout.
         pass
 
-    def reply(self, status, data, cookie=None):
-        self.body = json.dumps(data, ensure_ascii=False).encode()
-        headers = [("Content-Type", "application/json; charset=utf-8"), ("Cache-Control", "no-store")]
-        if cookie:
-            headers.append(("Set-Cookie", cookie))
-        self.respond(f"{status} {HTTPStatus(status).phrase}", headers)
+    def reply_bytes(self, status, body, content_type, headers=()):
+        self.body = body
+        self.respond(f"{status} {HTTPStatus(status).phrase}", [
+            ("Content-Type", content_type), ("Content-Length", str(len(body))),
+            ("Cache-Control", "no-store"), *headers,
+        ])
 
     def log_error(self, message, *args):
         print(message % args)

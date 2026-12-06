@@ -34,6 +34,15 @@ SESSION_LOCK = Lock()
 STATUSES = {"confirmed", "cancelled", "false", "result_ready"}
 CTV_SUFFIX = "ctvvh"
 LOGIN_ERROR = "Thông tin đăng nhập không hợp lệ."
+ASSETS = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/index.html": ("index.html", "text/html; charset=utf-8"),
+    "/style.css": ("style.css", "text/css; charset=utf-8"),
+    "/booking.js": ("booking.js", "text/javascript; charset=utf-8"),
+    "/vuihoc-logo.png": ("vuihoc-logo.png", "image/png"),
+    "/roboto-slab.woff2": ("roboto-slab.woff2", "font/woff2"),
+    "/roboto-slab-license.txt": ("roboto-slab-license.txt", "text/plain; charset=utf-8"),
+}
 
 
 def normalize_code(code):
@@ -223,7 +232,7 @@ class Handler(SimpleHTTPRequestHandler):
             if not session:
                 return self.reply(401, {"error": "Vui lòng đăng nhập."})
             return self.reply(200, self.booking_records(session))
-        if path not in {"/", "/index.html", "/style.css", "/booking.js", "/vuihoc-logo.png"}:
+        if path not in ASSETS:
             return self.send_error(404)
         super().do_GET()
 
@@ -246,7 +255,7 @@ class Handler(SimpleHTTPRequestHandler):
         return bookings
 
     def do_HEAD(self):
-        if urlsplit(self.path).path not in {"/", "/index.html", "/style.css", "/booking.js", "/vuihoc-logo.png"}:
+        if urlsplit(self.path).path not in ASSETS:
             return self.send_error(404)
         super().do_HEAD()
 

@@ -12,15 +12,6 @@ import server
 from supabase_db import SupabaseDB, SupabaseError
 
 
-ASSETS = {
-    "/": ("index.html", "text/html; charset=utf-8"),
-    "/index.html": ("index.html", "text/html; charset=utf-8"),
-    "/style.css": ("style.css", "text/css; charset=utf-8"),
-    "/booking.js": ("booking.js", "text/javascript; charset=utf-8"),
-    "/vuihoc-logo.png": ("vuihoc-logo.png", "image/png"),
-}
-
-
 class Request(server.Handler):
     def __init__(self, environ, respond):
         self.path = environ["PATH_INFO"] or "/"
@@ -81,8 +72,8 @@ def database():
 def app(environ, respond):
     path = environ.get("PATH_INFO") or "/"
     method = environ["REQUEST_METHOD"]
-    if path in ASSETS and method in ("GET", "HEAD"):
-        filename, mime = ASSETS[path]
+    if path in server.ASSETS and method in ("GET", "HEAD"):
+        filename, mime = server.ASSETS[path]
         body = (server.ROOT / "dist" / filename).read_bytes()
         respond("200 OK", [("Content-Type", mime), ("Cache-Control", "no-store"),
                            ("Content-Length", str(len(body)))])

@@ -554,9 +554,8 @@ function renderView() {
   activeLink.setAttribute('aria-current', 'page')
   inactiveLink.removeAttribute('aria-current')
   const isSale = role === 'sale'
-  document.body.classList.toggle('booking-theme', Boolean(role))
-  get('booking-branding').hidden = !role
-  get('sale-nav-label').hidden = !isSale
+  document.body.classList.toggle('login-theme', !role)
+  get('sale-nav-label').hidden = isOperations
   get('sale-view').hidden = !isSale
   get('login-view').hidden = Boolean(role)
   get('account').hidden = !role

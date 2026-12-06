@@ -144,11 +144,28 @@
     </div>
     <form method="dialog"><button type="submit" class="sale-submit" autofocus>Đóng</button></form>
   </dialog>
+  <dialog id="sale-cancel" class="sale-confirmation sale-cancel-dialog" aria-labelledby="sale-cancel-title" aria-describedby="sale-cancel-details">
+    <h2 id="sale-cancel-title">Hủy lịch phỏng vấn</h2>
+    <div id="sale-cancel-details" class="sale-confirmation-details">
+      <strong id="sale-cancel-student"></strong>
+      <span id="sale-cancel-slot"></span>
+    </div>
+    <form id="sale-cancel-form">
+      <label for="sale-cancel-reason">Lý do hủy (bắt buộc)</label>
+      <textarea id="sale-cancel-reason" rows="3" maxlength="500" required autofocus></textarea>
+      <p id="sale-cancel-error" class="message error" role="status"></p>
+      <div class="sale-cancel-buttons">
+        <button type="button" id="sale-cancel-back" class="sale-cancel-back">Quay lại</button>
+        <button type="submit" id="sale-cancel-confirm" class="primary sale-cancel-confirm">Xác nhận hủy</button>
+      </div>
+    </form>
+  </dialog>
   <section class="sale-card sale-history" id="bookings" aria-labelledby="sale-history-title">
     <h2 id="sale-history-title" class="sale-section-title"><span><svg class="sale-icon" aria-hidden="true"><use href="#sale-icon-calendar"/></svg></span>Lịch đã đặt <small id="count"></small></h2>
+    <p class="message" id="sale-history-message" role="status"></p>
     <table class="sale-history-table" aria-labelledby="sale-history-title">
-      <colgroup><col class="sale-history-student"><col class="sale-history-time"><col class="sale-history-program"><col class="sale-history-status"></colgroup>
-      <thead><tr><th scope="col">Học sinh</th><th scope="col">Thời gian</th><th scope="col">Chương trình</th><th scope="col">Trạng thái</th></tr></thead>
+      <colgroup><col class="sale-history-student"><col class="sale-history-time"><col class="sale-history-program"><col class="sale-history-status"><col class="sale-history-actions"></colgroup>
+      <thead><tr><th scope="col">Học sinh</th><th scope="col">Thời gian</th><th scope="col">Chương trình</th><th scope="col">Trạng thái</th><th scope="col">Thao tác</th></tr></thead>
       <tbody id="records"></tbody>
     </table>
   </section>

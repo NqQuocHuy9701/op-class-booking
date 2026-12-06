@@ -2,6 +2,12 @@ const form = document.querySelector('#booking')
 const fields = form.elements
 const get = (id) => document.getElementById(id)
 const saleSuccess = get('sale-success')
+const saleCancel = get('sale-cancel')
+const saleCancelForm = get('sale-cancel-form')
+const saleCancelReason = get('sale-cancel-reason')
+const saleCancelConfirm = get('sale-cancel-confirm')
+const saleCancelBack = get('sale-cancel-back')
+let saleCancellation = null
 const statusLabels = {new: 'New', confirmed: 'Xác nhận phỏng vấn', cancelled: 'Hủy', false: 'False', result_ready: 'Đã có kết quả'}
 const updateStatuses = ['confirmed', 'cancelled', 'false', 'result_ready']
 const timeZone = 'Asia/Ho_Chi_Minh'
@@ -122,7 +128,13 @@ function appendHistoryDetails(container, booking, timeline = null) {
       const entry = document.createElement('li')
       entry.textContent = statusLabels[event.previousStatus] + ' → ' + statusLabels[event.status]
         + ' · ' + dateTimeFormat.format(new Date(event.handledAt))
-        + (event.cancelReason ? ' · ' + event.cancelReason : '')
+      const actor = {sale: 'Sale đặt lịch', operations: 'CTV Vận hành', teacher: 'GV Demo'}[event.actorRole]
+      if (actor) {
+        const label = document.createElement('strong')
+        label.textContent = actor
+        entry.append(' · ', label)
+      }
+      if (event.cancelReason) entry.append(' · Lý do: ' + event.cancelReason)
       list.append(entry)
     }
     if (timeline) history.open = true
@@ -149,7 +161,7 @@ function renderHistory(bookings) {
   if (!bookings.length) {
     const row = document.createElement('tr')
     const cell = document.createElement('td')
-    cell.colSpan = 4
+    cell.colSpan = 5
     cell.className = 'sale-history-empty'
     cell.textContent = 'Chưa có lịch phỏng vấn.'
     row.append(cell)
@@ -170,6 +182,7 @@ function renderHistory(bookings) {
     name.scope = 'row'
     const toggle = document.createElement('button')
     toggle.type = 'button'
+    toggle.id = 'sale-history-toggle-' + saved.id
     toggle.className = 'sale-history-toggle'
     toggle.textContent = saved.student
     toggle.setAttribute('aria-label', 'Chi tiết lịch của ' + saved.student)
@@ -211,10 +224,21 @@ function renderHistory(bookings) {
     const badge = statusBadge(saved)
     badge.textContent = {new: 'Chờ xác nhận', confirmed: 'Đã xác nhận', cancelled: 'Đã hủy'}[bookingStatus(saved)] ?? badge.textContent
     status.append(badge)
-    row.append(name, appointment, program, status)
+    const action = document.createElement('td')
+    action.className = 'sale-history-action'
+    if (bookingStatus(saved) !== 'cancelled') {
+      const cancel = document.createElement('button')
+      cancel.type = 'button'
+      cancel.className = 'sale-history-cancel'
+      cancel.textContent = 'Hủy'
+      cancel.setAttribute('aria-label', 'Hủy lịch của ' + saved.student)
+      cancel.addEventListener('click', () => openSaleCancel(saved))
+      action.append(cancel)
+    }
+    row.append(name, appointment, program, status, action)
 
     const detailCell = document.createElement('td')
-    detailCell.colSpan = 4
+    detailCell.colSpan = 5
     const detail = document.createElement('div')
     detail.className = 'sale-history-info'
     const contact = document.createElement('span')
@@ -232,6 +256,21 @@ function renderHistory(bookings) {
     rows.append(row, detailsRow)
   }
   records.replaceChildren(rows)
+}
+
+function openSaleCancel(booking) {
+  saleCancellation = booking
+  saleCancelForm.reset()
+  saleCancelReason.setCustomValidity('')
+  saleCancelReason.readOnly = false
+  saleCancelBack.disabled = false
+  saleCancelConfirm.disabled = false
+  saleCancelConfirm.textContent = 'Xác nhận hủy'
+  get('sale-cancel-student').textContent = booking.student
+  get('sale-cancel-slot').textContent = slotText(booking)
+  get('sale-cancel-error').textContent = ''
+  get('sale-history-message').textContent = ''
+  saleCancel.showModal()
 }
 
 function searchText(value) {
@@ -733,6 +772,9 @@ function showRole(nextRole) {
   role = nextRole
   loadingBookings = false
   if (saleSuccess.open) saleSuccess.close()
+  if (saleCancel.open) saleCancel.close()
+  saleCancellation = null
+  get('sale-history-message').textContent = ''
   bookings = []
   schedule = []
   capacitySlots = []
@@ -1198,6 +1240,48 @@ form.addEventListener('submit', async (event) => {
 })
 saleSuccess.addEventListener('close', () => {
   if (role === 'sale') fields.student.focus({preventScroll: true})
+})
+
+saleCancelReason.addEventListener('input', () => saleCancelReason.setCustomValidity(''))
+saleCancelBack.addEventListener('click', () => saleCancel.close())
+saleCancel.addEventListener('cancel', event => {
+  if (saleCancelConfirm.disabled) event.preventDefault()
+})
+saleCancelForm.addEventListener('submit', async event => {
+  event.preventDefault()
+  if (role !== 'sale' || !saleCancellation || saleCancelConfirm.disabled) return
+  const cancelReason = saleCancelReason.value.trim()
+  saleCancelReason.setCustomValidity(cancelReason ? '' : 'Vui lòng nhập lý do hủy.')
+  if (!saleCancelForm.reportValidity()) return
+
+  const revision = sessionRevision
+  const {id, student} = saleCancellation
+  const errorMessage = get('sale-cancel-error')
+  errorMessage.textContent = ''
+  saleCancelReason.readOnly = true
+  saleCancelBack.disabled = true
+  saleCancelConfirm.disabled = true
+  saleCancelConfirm.textContent = 'Đang hủy…'
+  try {
+    const saved = await api('bookings/cancel', {id, cancelReason})
+    if (revision !== sessionRevision) return
+    saleCancellation = null
+    saleCancel.close()
+    bookings = bookings.map(booking => booking.id === id ? saved : booking)
+    refresh()
+    get('sale-history-message').textContent = 'Đã hủy lịch phỏng vấn của ' + student + '.'
+    await loadBookings()
+    if (revision === sessionRevision) get('sale-history-toggle-' + id)?.focus({preventScroll: true})
+  } catch (error) {
+    if (revision === sessionRevision) errorMessage.textContent = error.message
+  } finally {
+    if (revision === sessionRevision) {
+      saleCancelReason.readOnly = false
+      saleCancelBack.disabled = false
+      saleCancelConfirm.disabled = false
+      saleCancelConfirm.textContent = 'Xác nhận hủy'
+    }
+  }
 })
 
 const login = get('login')

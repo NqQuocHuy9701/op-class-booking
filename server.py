@@ -126,7 +126,7 @@ def log_teacher_assignment(booking, previous, teacher, actor, cancelled=False):
     })
 
 
-def record_local_status(booking, status, handled_at, cancel_reason=None):
+def record_local_status(booking, status, handled_at, cancel_reason=None, *, actor_code, actor_role):
     previous = booking["status"]
     history = booking.setdefault("statusHistory", [])
     if not history and booking.get("handledAt"):
@@ -135,13 +135,21 @@ def record_local_status(booking, status, handled_at, cancel_reason=None):
             event["cancelReason"] = booking["cancelReason"]
         history.append(event)
     booking.update(status=status, handledAt=handled_at)
-    event = dict(previousStatus=previous, status=status, handledAt=handled_at)
+    event = dict(previousStatus=previous, status=status, handledAt=handled_at,
+                 actorCode=actor_code, actorRole=actor_role)
     if status == "cancelled":
         booking["cancelReason"] = cancel_reason
         event["cancelReason"] = cancel_reason
     else:
         booking.pop("cancelReason", None)
     history.append(event)
+
+
+def sanitize_local_status_history(booking, audit=False):
+    if "statusHistory" in booking:
+        hidden = {"actorCode"} if audit else {"actorCode", "actorRole"}
+        booking["statusHistory"] = [{key: value for key, value in event.items() if key not in hidden}
+                                    for event in booking["statusHistory"]]
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -292,6 +300,7 @@ class Handler(SimpleHTTPRequestHandler):
             owner = booking.pop("owner", code_key(CODES["sale"]))
             booking.pop("assignmentHistory", None)
             booking.pop("teacherResultBy", None)
+            sanitize_local_status_history(booking, audit=session[0] == "operations")
             if session[0] == "sale":
                 booking.pop("assignedTeacher", None)
                 if session[2] != owner:
@@ -383,19 +392,20 @@ class Handler(SimpleHTTPRequestHandler):
             if not inserted:
                 return self.reply(409, {"error": "Namecode này đã được sử dụng. Hãy chọn mã khác."})
             return self.reply(201, {})
-        if path in {"/api/bookings", "/api/bookings/status", "/api/bookings/assignment",
+        if path in {"/api/bookings", "/api/bookings/status", "/api/bookings/cancel", "/api/bookings/assignment",
                     "/api/operations/teacher-options", "/api/operations/bookings/export",
                     "/api/bookings/teacher-result"}:
             session = self.session()
             if not session:
                 return self.reply(401, {"error": "Vui lòng đăng nhập."})
-            expected = {"/api/bookings": "sale", "/api/bookings/teacher-result": "teacher"}.get(path, "operations")
+            expected = {"/api/bookings": "sale", "/api/bookings/cancel": "sale",
+                        "/api/bookings/teacher-result": "teacher"}.get(path, "operations")
             if session[0] != expected:
                 return self.reply(403, {"error": "Bạn không có quyền thực hiện thao tác này."})
             if path == "/api/bookings":
                 return self.create_booking(body, session[2])
-            if path == "/api/bookings/status":
-                return self.update_status(body, session[2])
+            if path in {"/api/bookings/status", "/api/bookings/cancel"}:
+                return self.update_status(body, session[2], session[0])
             if path == "/api/bookings/teacher-result":
                 return self.submit_teacher_result(body, session[2])
             if path == "/api/operations/bookings/export":
@@ -458,7 +468,8 @@ class Handler(SimpleHTTPRequestHandler):
             saved = {"text": result, "teacherName": teacher["name"], "submittedAt": submitted}
             booking.update(teacherResult=saved, teacherResultBy=identity)
             if previous != "result_ready":
-                record_local_status(booking, "result_ready", submitted)
+                record_local_status(booking, "result_ready", submitted,
+                                    actor_code=code_key("teacher\0" + identity), actor_role="teacher")
             db.execute("UPDATE bookings SET payload = ? WHERE id = ?", (json.dumps(booking), booking_id))
             return {"status": booking["status"], "teacherResult": saved}
 
@@ -584,16 +595,25 @@ class Handler(SimpleHTTPRequestHandler):
             db.execute("UPDATE bookings SET payload = ? WHERE id = ?", (json.dumps(booking), booking_id))
         return self.reply(200, {"assignedTeacher": teacher})
 
-    def update_status(self, body, account):
-        status, booking_id = body.get("status"), body.get("id")
-        if not isinstance(status, str) or status not in STATUSES or not isinstance(booking_id, str):
+    def update_status(self, body, account, role):
+        sale = role == "sale"
+        status = "cancelled" if sale else body.get("status")
+        booking_id = body.get("id")
+        if (not isinstance(status, str) or status not in STATUSES
+                or not isinstance(booking_id, str) or not 0 < len(booking_id) <= 100 or "\0" in booking_id):
             return self.reply(400, {"error": "Trạng thái hoặc mã lịch không hợp lệ."})
         reason = body.get("cancelReason")
-        if status == "cancelled" and (not isinstance(reason, str) or not 0 < len(reason.strip()) <= 500):
+        if status == "cancelled" and (not isinstance(reason, str) or not 0 < len(reason.strip()) <= 500 or "\0" in reason):
             return self.reply(400, {"error": "Vui lòng nhập lý do hủy, tối đa 500 ký tự."})
+        reason = reason.strip() if status == "cancelled" else None
         if SUPABASE:
+            if sale:
+                cancelled = SUPABASE.call("cancel_sale", p_actor=account, p_id=booking_id, p_reason=reason)
+                if cancelled is None:
+                    return self.reply(404, {"error": "Không tìm thấy lịch này."})
+                return self.reply(200, cancelled)
             updated = SUPABASE.call("update_status", p_actor=account, p_id=booking_id,
-                                    p_status=status, p_reason=reason.strip() if status == "cancelled" else None)
+                                    p_status=status, p_reason=reason)
             if not updated:
                 existing = next((booking for booking in SUPABASE.call("list", p_actor=account)
                                  if booking["id"] == booking_id), None)
@@ -609,6 +629,8 @@ class Handler(SimpleHTTPRequestHandler):
             row = db.execute("SELECT payload FROM bookings WHERE id = ?", (booking_id,)).fetchone()
             if row:
                 booking = json.loads(row[0])
+                if sale and booking.get("owner", code_key(CODES["sale"])) != account:
+                    return self.reply(404, {"error": "Không tìm thấy lịch này."})
                 previous = booking["status"]
                 if previous != status:
                     if previous == "cancelled":
@@ -618,12 +640,13 @@ class Handler(SimpleHTTPRequestHandler):
                                      (booking["date"], booking["start"], booking["end"])), None)
                         if begins_at > datetime.now(VN) and slot and remaining_places(db, slot) == 0:
                             return self.reply(409, {"error": "Ca này đã hết chỗ nên chưa thể mở lại lịch đã hủy."})
-                    record_local_status(booking, status, datetime.now(VN).isoformat(),
-                                        reason.strip() if status == "cancelled" else None)
+                    record_local_status(booking, status, datetime.now(VN).isoformat(), reason,
+                                        actor_code=account, actor_role=role)
                     if status == "cancelled":
                         previous_teacher = booking.pop("assignedTeacher", None)
                         log_teacher_assignment(booking, previous_teacher, None, account, cancelled=True)
                     db.execute("UPDATE bookings SET payload = ? WHERE id = ?", (json.dumps(booking), booking_id))
+                sanitize_local_status_history(booking, audit=not sale)
                 updated = {key: value for key, value in booking.items()
                            if key not in {"owner", "assignedTeacher", "assignmentHistory", "teacherResultBy"}}
         if not updated:

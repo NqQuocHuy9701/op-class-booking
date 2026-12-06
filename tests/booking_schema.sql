@@ -180,4 +180,60 @@ begin
 end;
 $$;
 
+do $$
+declare
+    sale text := repeat('9', 64);
+    other_sale text := repeat('0', 64);
+    ctv text := repeat('a1', 32);
+    day date := (now() at time zone 'Asia/Ho_Chi_Minh')::date + 4;
+    saved jsonb;
+    reviewed jsonb;
+    audit_event jsonb;
+begin
+    perform public.booking_login(sale, 'sale');
+    perform public.booking_login(other_sale, 'sale');
+    perform public.booking_login_ctv(sale, ctv);
+    perform public.booking_import_slots(jsonb_build_array(
+        jsonb_build_object('date', day, 'start', 1140, 'end', 1160, 'registered', 2)
+    ));
+    insert into booking_private.slot_teachers (slot_id, teacher_code, teacher_name)
+    select id, 'CancelGV', 'Demo teacher'
+    from booking_private.slots where service_date = day and start_minute = 1140;
+    perform public.booking_create(sale, jsonb_build_object(
+        'id', 'sale-cancel-qa', 'date', day, 'start', 1140, 'end', 1160, 'student', 'Student',
+        'phone', '0912345678', 'note', 'QA', 'program', 'English', 'teacher', 'VN'
+    ));
+    perform public.booking_update_status(ctv, 'sale-cancel-qa', 'confirmed', null);
+    perform public.booking_assign_teacher(ctv, 'sale-cancel-qa', 'CancelGV');
+    if public.booking_cancel_sale(other_sale, 'sale-cancel-qa', 'Wrong account') is not null
+       or has_function_privilege('anon', 'public.booking_cancel_sale(text,text,text)', 'execute') then
+        raise exception 'Only the owner can use the Sale cancellation path';
+    end if;
+    begin
+        perform public.booking_cancel_sale(sale, 'sale-cancel-qa', E' \t ');
+        raise exception 'A cancellation reason must be required';
+    exception when invalid_parameter_value then
+        null;
+    end;
+    saved := public.booking_cancel_sale(sale, 'sale-cancel-qa', 'Parent changed schedule');
+    if saved->>'status' is distinct from 'cancelled'
+       or public.booking_cancel_sale(sale, 'sale-cancel-qa', 'Retry') is distinct from saved
+       or saved->'statusHistory'->1 ? 'actorRole' then
+        raise exception 'Sale cancellation failed, duplicated, or disclosed the CTV audit fields';
+    end if;
+    select entry into reviewed from jsonb_array_elements(public.booking_list(ctv)) as entry
+    where entry->>'id' = 'sale-cancel-qa';
+    audit_event := reviewed->'statusHistory'->1;
+    if (audit_event->>'actorRole', audit_event->>'previousStatus', audit_event->>'cancelReason', audit_event->>'handledAt')
+       is distinct from ('sale'::text, 'confirmed'::text, 'Parent changed schedule'::text, saved->>'handledAt')
+       or jsonb_array_length(reviewed->'statusHistory') is distinct from 2
+       or reviewed ? 'assignedTeacher'
+       or not exists (select from booking_private.booking_status_events
+                      where booking_id = 'sale-cancel-qa' and status = 'cancelled' and handled_by = sale)
+       or public.booking_assignment_options(ctv, 'sale-cancel-qa')->'history'->0->>'action' is distinct from 'cancelled' then
+        raise exception 'CTV audit or teacher assignment release is incomplete';
+    end if;
+end;
+$$;
+
 rollback;

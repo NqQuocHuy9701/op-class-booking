@@ -814,14 +814,35 @@ main{padding-block:36px 56px}.intro{margin-bottom:26px}h1{font-size:clamp(2rem,5
 }
 .sale-confirmation-details strong { color: var(--sale-navy); }
 .sale-confirmation .sale-submit { min-height: 44px; font-size: 1rem; }
+.sale-cancel-dialog { text-align: left; }
+.sale-cancel-buttons { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 15px; }
+.sale-cancel-back, .sale-history-cancel {
+  min-height: 38px;
+  padding: 5px 13px;
+  border: 1px solid var(--sale-line);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--sale-navy);
+  font-size: .875rem;
+  font-weight: 700;
+}
+.sale-cancel-back:hover { background: #edf5ff; }
+.sale-cancel-confirm { min-height: 38px; padding-inline: 13px; background: #a8252d; }
+.sale-cancel-confirm:hover { background: #8f1d25; }
+.sale-cancel-buttons button:disabled { opacity: .65; }
+.sale-history-cancel { border-color: #e7b5b5; color: #a8252d; }
+.sale-history-cancel:hover { background: #fff0f0; }
 .sale-history { margin-top: 19px; }
 .sale-history .sale-section-title { margin-bottom: 12px; }
 .sale-history #count { color: var(--sale-muted); font-size: .9rem; }
+.sale-history .message:not(:empty) { margin-block: 0 12px; }
 .sale-history-table { min-width: 0; text-align: left; font-size: .95rem; }
-.sale-history-student { width: 23%; }
-.sale-history-time { width: 36%; }
-.sale-history-program { width: 21%; }
-.sale-history-status { width: 20%; }
+.sale-history-student { width: 21%; }
+.sale-history-time { width: 32%; }
+.sale-history-program { width: 19%; }
+.sale-history-status { width: 17%; }
+.sale-history-actions { width: 11%; }
+.sale-history-action, .sale-history-table thead th:last-child { text-align: right; }
 .sale-history-table thead th { background: #e9f0fa; padding: 9px 13px; font-size: .9rem; }
 .sale-history-table thead th:first-child { border-radius: 8px 0 0 8px; }
 .sale-history-table thead th:last-child { border-radius: 0 8px 8px 0; }
@@ -949,8 +970,10 @@ main{padding-block:36px 56px}.intro{margin-bottom:26px}h1{font-size:clamp(2rem,5
   .sale-history-table, .sale-history-table tbody, .sale-history-table tr { display: block; }
   .sale-history-table colgroup { display: none; }
   .sale-history-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .sale-history-table .sale-history-row { display: grid; gap: 4px; padding: 9px 2px; border-top: 1px solid #dfe8f3; }
+  .sale-history-table .sale-history-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; padding: 9px 2px; border-top: 1px solid #dfe8f3; }
   .sale-history-table .sale-history-row > * { border: 0; padding: 0; }
+  .sale-history-row td:not(.sale-history-action) { grid-column: 1 / -1; }
+  .sale-history-row .sale-history-action { grid-column: 2; grid-row: 1; }
   .sale-history-table .sale-history-detail > td { display: block; }
   .sale-history-table td[data-label="Chương trình"]::before { content: attr(data-label) " · "; color: var(--sale-muted); }
 }

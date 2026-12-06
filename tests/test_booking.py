@@ -68,6 +68,42 @@ class BookingFlow(unittest.TestCase):
         self.assertEqual(self.request("login", dict(code=server.CODES["operations"], role="sale")), rejected)
         self.assertEqual(self.request("slots", cookie=self.ctv)[0], 403)
 
+    def test_sale_can_cancel_own_booking_with_ctv_audit_and_slot_release(self):
+        roster = [dict(code="TestGV", name="Giáo viên thử")]
+        server.SCHEDULE.write_text(json.dumps([dict(
+            date=self.day, start=1140, end=1160, registered=2, roster=roster
+        )]))
+        stranger = self.login("OtherSale", "sale")
+        teacher = self.login("TestGV_gvvh", "teacher")
+        _, booking, _ = self.book("Lịch cần hủy")
+        self.assertEqual(self.update(booking, "confirmed")[0], 200)
+        booking_id = booking["id"]
+        self.assertEqual(self.request("bookings/assignment", dict(id=booking_id, teacherCode="TestGV"), self.ctv)[0], 200)
+        route = "bookings/cancel"
+        cancellation = dict(id=booking_id, cancelReason="Gia đình đổi lịch.")
+        self.assertEqual(self.request(route, cancellation)[0], 401)
+        self.assertEqual(self.request(route, cancellation, stranger)[0], 404)
+        self.assertEqual(self.request(route, cancellation, teacher)[0], 403)
+        self.assertEqual(self.request(route, cancellation | {"cancelReason": "  "}, self.sale)[0], 400)
+        self.assertEqual(self.update(booking, "false", cookie=self.sale)[0], 403)
+        self.assertEqual(self.request("slots", cookie=self.sale)[1][0]["remaining"], 0)
+
+        status, saved, _ = self.request(route, cancellation, self.sale)
+        self.assertEqual((status, saved["status"]), (200, "cancelled"))
+        self.assertEqual(self.request(route, cancellation | {"cancelReason": "Retry"}, self.sale)[1], saved)
+        self.assertNotIn("actorRole", saved["statusHistory"][-1])
+        reviewed = self.request("bookings", cookie=self.ctv)[1][0]
+        self.assertEqual([event["status"] for event in reviewed["statusHistory"]], ["confirmed", "cancelled"])
+        event = reviewed["statusHistory"][-1]
+        self.assertEqual((event["actorRole"], event["previousStatus"], event["cancelReason"], event["handledAt"]),
+                         ("sale", "confirmed", cancellation["cancelReason"], saved["handledAt"]))
+        self.assertNotIn("actorCode", event)
+        self.assertNotIn("assignedTeacher", reviewed)
+        self.assertEqual(self.request("operations/teacher-options", dict(id=booking_id), self.ctv)[1]["history"][0]["action"],
+                         "cancelled")
+        self.assertEqual(self.request("bookings", cookie=teacher)[1], [])
+        self.assertEqual(self.request("slots", cookie=self.sale)[1][0]["remaining"], 1)
+
     def test_teacher_results_are_scoped_and_reach_the_booking_owner(self):
         roster = [dict(code="LinhNDK", name="Linh"), dict(code="MaiTH", name="Mai")]
         server.SCHEDULE.write_text(json.dumps([dict(

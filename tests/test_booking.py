@@ -68,6 +68,56 @@ class BookingFlow(unittest.TestCase):
         self.assertEqual(self.request("login", dict(code=server.CODES["operations"], role="sale")), rejected)
         self.assertEqual(self.request("slots", cookie=self.ctv)[0], 403)
 
+    def test_teacher_results_are_scoped_and_reach_the_booking_owner(self):
+        roster = [dict(code="LinhNDK", name="Linh"), dict(code="MaiTH", name="Mai")]
+        server.SCHEDULE.write_text(json.dumps([dict(
+            date=self.day, start=1140, end=1160, registered=3, roster=roster
+        )]))
+        stranger = self.login("OtherSale", "sale")
+        teacher = self.login("linhNDK_GVVH", "teacher")
+        other_teacher = self.login("MaiTH_gvvh", "teacher")
+        self.assertEqual(self.request("login", dict(code="Unknown_gvvh", role="teacher"))[0], 403)
+        self.assertEqual(self.request("login", dict(code="LinhNDK", role="teacher"))[0], 403)
+        _, booking, _ = self.book("Teacher result")
+        booking_id = booking["id"]
+        assignment = "bookings/assignment"
+        result_route = "bookings/teacher-result"
+        submitted = dict(id=booking_id, result="Đề xuất học lớp phù hợp.")
+        self.assertEqual(self.request(result_route, submitted, teacher)[0], 404)
+        self.assertEqual(self.request(assignment, dict(id=booking_id, teacherCode="LinhNDK"), self.ctv)[0], 200)
+        self.assertEqual(self.request("bookings", cookie=other_teacher)[1], [])
+        visible = self.request("bookings", cookie=teacher)[1]
+        self.assertEqual([row["id"] for row in visible], [booking_id])
+        self.assertNotIn("phone", visible[0])
+        self.assertEqual(self.request("operations/slots", cookie=teacher)[0], 403)
+        self.assertEqual(self.request(result_route, submitted, other_teacher)[0], 404)
+        self.assertEqual(self.request(result_route, submitted, self.ctv)[0], 403)
+        self.assertEqual(self.request(result_route, submitted, self.sale)[0], 403)
+        self.assertEqual(self.request(result_route, submitted | {"result": "   "}, teacher)[0], 400)
+
+        status, saved, _ = self.request(result_route, submitted, teacher)
+        self.assertEqual(status, 200)
+        self.assertEqual(saved["status"], "result_ready")
+        self.assertEqual(saved["teacherResult"]["teacherName"], "Linh")
+        self.assertEqual(self.request(result_route, submitted, teacher)[1], saved)
+        self.assertEqual(self.request(result_route, submitted | {"result": "Nội dung cũ"}, teacher)[0], 409)
+        revision = saved["teacherResult"]["submittedAt"]
+        new_result = submitted | {"result": "Đã bổ sung nhận xét.", "expected": revision}
+        status, updated, _ = self.request(result_route, new_result, teacher)
+        self.assertEqual(status, 200)
+        for staff in (self.sale, self.ctv):
+            case = self.request("bookings", cookie=staff)[1][0]
+            self.assertEqual(case["teacherResult"], updated["teacherResult"])
+            self.assertEqual([change["status"] for change in case["statusHistory"]], ["result_ready"])
+            self.assertNotIn("teacherResultBy", case)
+        self.assertNotIn("teacherResult", self.request("bookings", cookie=stranger)[1][0])
+        self.assertEqual(self.request(assignment, dict(id=booking_id, teacherCode="MaiTH"), self.ctv)[0], 200)
+        self.assertEqual(self.request("bookings", cookie=teacher)[1], [])
+        self.assertEqual(self.request(result_route, new_result, teacher)[0], 404)
+        self.assertEqual(self.update(booking, "cancelled", "Đổi lịch")[0], 200)
+        self.assertEqual(self.request("bookings", cookie=other_teacher)[1], [])
+        self.assertEqual(self.request(result_route, submitted, other_teacher)[0], 404)
+
     def test_note_required_and_full_slot(self):
         self.assertEqual(self.book(" \t ")[0], 400)
         self.assertEqual(self.book("Review note")[0], 201)

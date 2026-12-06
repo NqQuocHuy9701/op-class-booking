@@ -23,7 +23,8 @@ begin
     exception when insufficient_privilege then
         null;
     end;
-    slot := public.booking_operations_slots(ctv)->0;
+    select entry into slot from jsonb_array_elements(public.booking_operations_slots(ctv)) as entry
+    where entry->>'date' = day::text and entry->>'start' = '1140';
     if (slot->>'registered', slot->>'capacity', slot->>'booked', slot->>'remaining', slot->>'closed')
        is distinct from ('14'::text, '13'::text, '0'::text, '13'::text, 'false'::text) then
         raise exception 'Expected 13 open places for 14 teachers';
@@ -47,7 +48,8 @@ begin
     if public.booking_create(sale, sample || jsonb_build_object('id', 'qa-14')) is not null then
         raise exception '14 teachers should allow only 13 bookings';
     end if;
-    slot := public.booking_operations_slots(ctv)->0;
+    select entry into slot from jsonb_array_elements(public.booking_operations_slots(ctv)) as entry
+    where entry->>'date' = day::text and entry->>'start' = '1140';
     if (slot->>'booked', slot->>'remaining') is distinct from ('13'::text, '0'::text) then
         raise exception 'CTV should see that the slot is full';
     end if;
@@ -76,7 +78,8 @@ begin
             raise exception 'The owner must see the first status update';
         end if;
         if next_status = 'cancelled' then
-            slot := public.booking_operations_slots(ctv)->0;
+            select entry into slot from jsonb_array_elements(public.booking_operations_slots(ctv)) as entry
+            where entry->>'date' = day::text and entry->>'start' = '1140';
             if (slot->>'booked', slot->>'remaining') is distinct from ('12'::text, '1'::text) then
                 raise exception 'Cancellation must return a place in the CTV view';
             end if;
@@ -95,6 +98,84 @@ begin
     if not exists (select 1 from booking_private.booking_history where booking_id = 'qa-1'
                    and cancelled_at_vn is not null and marked_false_at_vn is not null and result_ready_at_vn is not null) then
         raise exception 'Status timestamps are missing';
+    end if;
+end;
+$$;
+
+do $$
+declare
+    sale text := repeat('e', 64);
+    other_sale text := repeat('f', 64);
+    ctv text := repeat('1', 64);
+    teacher text := repeat('2', 64);
+    other_teacher text := repeat('3', 64);
+    day date := (now() at time zone 'Asia/Ho_Chi_Minh')::date + 2;
+    saved jsonb;
+    visible jsonb;
+begin
+    perform public.booking_login(sale, 'sale');
+    perform public.booking_login(other_sale, 'sale');
+    perform public.booking_login_ctv(sale, ctv);
+    perform public.booking_import_slots(jsonb_build_array(
+        jsonb_build_object('date', day, 'start', 1140, 'end', 1160, 'registered', 3)
+    ));
+    insert into booking_private.slot_teachers (slot_id, teacher_code, teacher_name)
+    select id, roster.code, roster.name from booking_private.slots
+    cross join (values ('LinhNDK', 'Linh'), ('MaiTH', 'Mai')) as roster(code, name)
+    where service_date = day;
+    if not public.booking_login_teacher(teacher, 'linhndk')
+       or not public.booking_login_teacher(other_teacher, 'maith')
+       or public.booking_login_teacher(repeat('4', 64), 'unknown') then
+        raise exception 'Teacher login must match a registered code';
+    end if;
+    if has_function_privilege('anon', 'public.booking_login_teacher(text,text)', 'execute')
+       or has_function_privilege('authenticated', 'public.booking_submit_teacher_result(text,text,text,text)', 'execute') then
+        raise exception 'Teacher RPCs must be server-only';
+    end if;
+    perform public.booking_create(sale, jsonb_build_object(
+        'id', 'demo-qa', 'date', day, 'start', 1140, 'end', 1160, 'student', 'Student',
+        'phone', '0912345678', 'note', 'QA', 'program', 'English', 'teacher', 'VN'
+    ));
+    perform public.booking_assign_teacher(ctv, 'demo-qa', 'LinhNDK');
+    visible := public.booking_list(teacher);
+    if jsonb_array_length(visible) <> 1 or visible->0->>'id' is distinct from 'demo-qa'
+       or visible->0 ? 'phone' or public.booking_list(other_teacher) <> '[]'::jsonb then
+        raise exception 'Teacher booking visibility is incorrect';
+    end if;
+    if public.booking_submit_teacher_result(other_teacher, 'demo-qa', 'Not assigned', null) is not null then
+        raise exception 'Unassigned teacher wrote a result';
+    end if;
+    saved := public.booking_submit_teacher_result(teacher, 'demo-qa', 'First result', null);
+    if saved->>'status' is distinct from 'result_ready'
+       or saved->'teacherResult'->>'teacherName' is distinct from 'Linh'
+       or public.booking_submit_teacher_result(teacher, 'demo-qa', 'First result', null) is distinct from saved then
+        raise exception 'Teacher result failed to publish or retry idempotently';
+    end if;
+    begin
+        perform public.booking_submit_teacher_result(teacher, 'demo-qa', 'Stale edit', null);
+        raise exception 'Stale edit overwrote the result';
+    exception when sqlstate 'P4005' then
+        null;
+    end;
+    saved := public.booking_submit_teacher_result(
+        teacher, 'demo-qa', 'Updated result', saved->'teacherResult'->>'submittedAt'
+    );
+    if public.booking_list(sale)->0->'teacherResult' is distinct from saved->'teacherResult'
+       or (select result->'teacherResult' from jsonb_array_elements(public.booking_list(ctv)) as result
+           where result->>'id' = 'demo-qa') is distinct from saved->'teacherResult'
+       or public.booking_list(other_sale) <> '[]'::jsonb
+       or jsonb_array_length(public.booking_list(sale)->0->'statusHistory') is distinct from 1 then
+        raise exception 'Result and status history are not scoped to the staff who should receive them';
+    end if;
+    perform public.booking_assign_teacher(ctv, 'demo-qa', 'MaiTH');
+    if public.booking_list(teacher) <> '[]'::jsonb
+       or public.booking_submit_teacher_result(teacher, 'demo-qa', 'Lost assignment', null) is not null then
+        raise exception 'Reassignment must remove access immediately';
+    end if;
+    perform public.booking_update_status(ctv, 'demo-qa', 'cancelled', 'Rescheduled');
+    if public.booking_list(other_teacher) <> '[]'::jsonb
+       or public.booking_submit_teacher_result(other_teacher, 'demo-qa', 'Cancelled', null) is not null then
+        raise exception 'Cancelled bookings must be unavailable to the teacher';
     end if;
 end;
 $$;

@@ -52,6 +52,11 @@
            <span><strong>CTV Vận hành</strong><small>Điều phối lịch và giáo viên</small></span>
            <input type="radio" name="role" value="operations" aria-label="CTV Vận hành">
          </label>
+         <label class="login-teacher-role">
+           <svg class="sale-icon" aria-hidden="true"><use href="#sale-icon-note"/></svg>
+           <span><strong>GV Demo</strong><small>Trả kết quả phỏng vấn</small></span>
+           <input type="radio" name="role" value="teacher" id="login-role-teacher" aria-label="GV Demo">
+         </label>
        </fieldset>
        <label for="login-namecode">Namecode</label>
        <span class="login-control">
@@ -211,6 +216,53 @@
      </div>
    </section>
  </div>
+ <div id="teacher-view" class="operations-shell" hidden>
+   <div class="sale-intro">
+     <span class="sale-feature-icon"><svg class="sale-icon" aria-hidden="true"><use href="#sale-icon-note"/></svg></span>
+     <div>
+       <h1>Trả kết quả phỏng vấn</h1>
+       <p>Xem những ca đã phân cho bạn và gửi kết quả cho Sale, CTV.</p>
+     </div>
+   </div>
+   <section class="sale-card operations-panel" aria-labelledby="teacher-list-title">
+     <div class="operations-heading">
+       <h2 class="sale-section-title" id="teacher-list-title"><span><svg class="sale-icon" aria-hidden="true"><use href="#sale-icon-calendar"/></svg></span>Lịch được phân</h2>
+       <div class="operations-filters teacher-filters">
+         <label class="operations-search">
+           <svg class="ops-icon" aria-hidden="true"><use href="#ops-icon-search"/></svg>
+           <input type="search" id="teacher-search" aria-label="Tìm theo tên học sinh" placeholder="Tìm học sinh…" autocomplete="off">
+         </label>
+         <select id="teacher-filter" aria-label="Lọc theo kết quả">
+           <option value="">Tất cả kết quả</option>
+           <option value="pending">Chưa gửi</option>
+           <option value="sent">Đã gửi</option>
+         </select>
+         <button type="button" id="teacher-refresh" class="operations-export">Làm mới</button>
+       </div>
+     </div>
+     <p class="message" id="teacher-message" role="status"></p>
+     <div id="teacher-cases" class="teacher-cases"></div>
+     <p id="teacher-empty" class="empty" hidden></p>
+   </section>
+ </div>
+ <template id="teacher-case-template">
+   <details class="teacher-case" name="demo-interviews">
+     <summary>
+       <strong class="teacher-case-student"></strong>
+       <span class="teacher-case-appointment"></span>
+       <span class="teacher-case-status status"></span>
+     </summary>
+     <div class="teacher-case-content">
+       <p class="teacher-case-note" hidden></p>
+       <p class="teacher-case-submitted" hidden></p>
+       <form class="teacher-result-form">
+         <label>Kết quả phỏng vấn <textarea rows="4" maxlength="1200" required></textarea></label>
+         <button class="primary" type="submit">Gửi kết quả</button>
+         <p class="message error" role="status"></p>
+       </form>
+     </div>
+   </details>
+ </template>
 </main>
 <script src="booking.js" defer></script>
 </html>

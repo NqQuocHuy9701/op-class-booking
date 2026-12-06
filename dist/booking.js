@@ -25,6 +25,8 @@ let operationsExportRequest = null
 let expandedOperationId = null
 let role = null
 let sessionRevision = 0
+let bookingsRevision = 0
+let loadingBookings = false
 
 async function api(path, body, download = false) {
   const options = body === undefined ? {} : {
@@ -69,6 +71,24 @@ function statusBadge(booking) {
   badge.dataset.status = bookingStatus(booking)
   badge.textContent = statusLabels[badge.dataset.status]
   return badge
+}
+
+function resultByline(result) {
+  return result.teacherName + ' · ' + dateTimeFormat.format(new Date(result.submittedAt))
+}
+
+function appendInterviewResult(container, result) {
+  if (!result) return
+  const section = document.createElement('section')
+  section.className = 'interview-result'
+  const title = document.createElement('h3')
+  title.textContent = 'Kết quả phỏng vấn'
+  const text = document.createElement('p')
+  text.textContent = result.text
+  const byline = document.createElement('small')
+  byline.textContent = resultByline(result)
+  section.append(title, text, byline)
+  container.append(section)
 }
 
 function appendHistoryDetails(container, booking, timeline = null) {
@@ -202,6 +222,7 @@ function renderHistory(bookings) {
       detail.append(note)
     }
     appendHistoryDetails(detail, saved)
+    appendInterviewResult(detail, saved.teacherResult)
     detailCell.append(detail)
     detailsRow.append(detailCell)
     rows.append(row, detailsRow)
@@ -209,14 +230,104 @@ function renderHistory(bookings) {
   records.replaceChildren(rows)
 }
 
-function operationsSearchText(value) {
+function searchText(value) {
   return String(value ?? '').normalize('NFD').replace(/\p{Mark}/gu, '').toLowerCase().replaceAll('đ', 'd')
+}
+
+function filterTeacherCases() {
+  const keyword = searchText(get('teacher-search').value.trim())
+  const status = get('teacher-filter').value
+  const cases = get('teacher-cases').children
+  let shown = 0
+  for (const entry of cases) {
+    entry.hidden = !entry.dataset.student.includes(keyword) || Boolean(status && status !== entry.dataset.status)
+    if (!entry.hidden) shown++
+  }
+  const empty = get('teacher-empty')
+  empty.hidden = shown > 0
+  empty.textContent = cases.length
+    ? 'Không tìm thấy lịch phù hợp.'
+    : 'Bạn chưa có lịch được phân.'
+}
+
+function renderTeacherCases() {
+  const records = get('teacher-cases')
+  const openId = records.querySelector('details[open]')?.dataset.id
+  const rows = document.createDocumentFragment()
+  for (const booking of [...bookings].reverse()) {
+    const entry = get('teacher-case-template').content.firstElementChild.cloneNode(true)
+    entry.dataset.id = booking.id
+    entry.dataset.student = searchText(booking.student)
+    entry.open = booking.id === openId
+    entry.querySelector('.teacher-case-student').textContent = booking.student
+    entry.querySelector('.teacher-case-appointment').textContent = slotText(booking) + ' · ' + booking.program
+    const note = entry.querySelector('.teacher-case-note')
+    note.hidden = !booking.note
+    note.textContent = 'Ghi chú: ' + booking.note
+    const savedAt = entry.querySelector('.teacher-case-submitted')
+    const badge = entry.querySelector('.teacher-case-status')
+    const editor = entry.querySelector('form')
+    const text = editor.querySelector('textarea')
+    const submit = editor.querySelector('button')
+    const errorMessage = editor.querySelector('.message')
+    const updateButton = () => {
+      submit.disabled = text.disabled || !text.value.trim() || text.value.trim() === booking.teacherResult?.text
+    }
+    function showResult() {
+      const result = booking.teacherResult
+      entry.dataset.status = result ? 'sent' : 'pending'
+      badge.dataset.status = entry.dataset.status
+      badge.textContent = result ? 'Đã gửi' : 'Chưa gửi'
+      savedAt.hidden = !result
+      savedAt.textContent = result ? 'Lần gửi gần nhất · ' + resultByline(result) : ''
+      text.value = result?.text ?? ''
+      submit.textContent = result ? 'Lưu chỉnh sửa' : 'Gửi kết quả'
+    }
+    showResult()
+    updateButton()
+    text.addEventListener('input', updateButton)
+    editor.addEventListener('submit', async event => {
+      event.preventDefault()
+      if (submit.disabled) return
+      const revision = sessionRevision
+      const result = text.value.trim()
+      const message = get('teacher-message')
+      message.textContent = ''
+      errorMessage.textContent = ''
+      text.disabled = true
+      editor.setAttribute('aria-busy', 'true')
+      submit.textContent = 'Đang gửi…'
+      updateButton()
+      try {
+        const saved = await api('bookings/teacher-result', {
+          id: booking.id, result, expected: booking.teacherResult?.submittedAt ?? null,
+        })
+        if (revision !== sessionRevision) return
+        Object.assign(booking, saved)
+        showResult()
+        filterTeacherCases()
+        message.classList.remove('error')
+        message.textContent = 'Đã gửi kết quả cho Sale và CTV.'
+        if (entry.hidden) get('teacher-filter').focus()
+      } catch (error) {
+        if (revision === sessionRevision) errorMessage.textContent = error.message
+      } finally {
+        text.disabled = false
+        editor.removeAttribute('aria-busy')
+        submit.textContent = booking.teacherResult ? 'Lưu chỉnh sửa' : 'Gửi kết quả'
+        updateButton()
+      }
+    })
+    rows.append(entry)
+  }
+  records.replaceChildren(rows)
+  filterTeacherCases()
 }
 
 function renderOperations(bookings) {
   const filter = get('status-filter').value
   const query = get('operations-search').value.trim()
-  const nameQuery = operationsSearchText(query)
+  const nameQuery = searchText(query)
   const phoneQuery = /^[+\d\s().-]+$/.test(query) ? query.replace(/\D/g, '') : ''
   const counts = {new: 0, confirmed: 0, result_ready: 0}
   const records = get('operations-records')
@@ -227,7 +338,7 @@ function renderOperations(bookings) {
     const status = bookingStatus(booking)
     if (status in counts) counts[status]++
     if (filter && status !== filter) continue
-    if (query && !operationsSearchText(booking.student).includes(nameQuery)
+    if (query && !searchText(booking.student).includes(nameQuery)
       && !(phoneQuery && String(booking.phone ?? '').replace(/\D/g, '').includes(phoneQuery))) continue
 
     const row = document.createElement('tr')
@@ -334,7 +445,9 @@ function renderOperations(bookings) {
       metadata.append(note)
     }
     appendHistoryDetails(metadata, booking, info)
-    info.append(metadata, assignment.history)
+    info.append(metadata)
+    appendInterviewResult(info, booking.teacherResult)
+    info.append(assignment.history)
     const controls = document.createElement('div')
     controls.className = 'operations-detail-controls'
     controls.append(assignment.editor, createOperationsEditor(booking, status))
@@ -559,9 +672,12 @@ function createOperationsEditor(booking, currentStatus) {
 
 function renderView() {
   const showCapacity = role === 'operations' && location.hash === '#van-hanh-ca'
+  const isTeacher = role === 'teacher'
+  const teacherLogin = !role && location.hash === '#gv-demo'
   const hash = role === 'operations' ? (showCapacity ? '#van-hanh-ca' : '#van-hanh')
-    : role === 'sale' ? '#sale' : '#dang-nhap'
+    : role === 'sale' ? '#sale' : (isTeacher || teacherLogin) ? '#gv-demo' : '#dang-nhap'
   if (location.hash !== hash) history.replaceState(null, '', hash)
+  if (teacherLogin) get('login-role-teacher').checked = true
   const isOperations = role === 'operations'
   document.body.classList.toggle('operations-theme', isOperations)
   get('operations-navigation').hidden = !isOperations
@@ -581,15 +697,17 @@ function renderView() {
   document.body.classList.toggle('login-theme', !role)
   get('sale-nav-label').hidden = isOperations
   get('sale-view').hidden = !isSale
+  get('teacher-view').hidden = !isTeacher
   get('login-view').hidden = Boolean(role)
   get('account').hidden = !role
-  get('role-label').textContent = role === 'operations' ? 'CTV Vận hành' : 'Sale'
+  get('role-label').textContent = {operations: 'CTV Vận hành', sale: 'Sale', teacher: 'GV Demo'}[role] ?? ''
   if (showCapacity) loadCapacity()
 }
 
 function showRole(nextRole) {
   sessionRevision++
   role = nextRole
+  loadingBookings = false
   if (saleSuccess.open) saleSuccess.close()
   bookings = []
   schedule = []
@@ -616,6 +734,11 @@ function showRole(nextRole) {
   announce('')
   get('records').replaceChildren()
   get('operations-records').replaceChildren()
+  get('teacher-search').value = ''
+  get('teacher-filter').value = ''
+  get('teacher-cases').replaceChildren()
+  get('teacher-message').textContent = ''
+  get('teacher-refresh').disabled = false
   get('capacity-day').replaceChildren(new Option('Tất cả ngày', ''))
   get('capacity-rows').replaceChildren()
   get('capacity-grid').hidden = true
@@ -708,26 +831,38 @@ async function loadCapacity() {
   }
 }
 
-async function loadBookings() {
-  if (!role) return
+function operationsEditing() {
+  const panel = get('operations-records').querySelector('.operations-detail:not([hidden])')
+  return panel?.querySelector('form:focus-within, .operations-assignment button:not(:disabled)')
+    || panel?.querySelector('.operations-editor select[required]')?.value
+}
+
+async function loadBookings(background = false) {
+  if (!role || (background && (loadingBookings || (role === 'operations' && operationsEditing())))) return
   const revision = sessionRevision
+  const request = ++bookingsRevision
+  loadingBookings = true
   try {
     const [result, slots] = await Promise.all([
-      api('bookings'), role === 'sale' ? api('slots') : Promise.resolve([])
+      api('bookings'), role === 'sale' && !background ? api('slots') : null,
     ])
-    if (revision !== sessionRevision) return
-    const unchanged = role === 'operations' && JSON.stringify(result) === JSON.stringify(bookings)
+    if (revision !== sessionRevision || request !== bookingsRevision) return
+    if (background && role === 'operations' && operationsEditing()) return
+    const changed = JSON.stringify(result) !== JSON.stringify(bookings)
+    const slotsChanged = slots && JSON.stringify(slots) !== JSON.stringify(schedule)
     bookings = result
-    schedule = slots
-    if (!unchanged) refresh()
+    if (slots) schedule = slots
+    if (changed || slotsChanged || (role === 'sale' && !background)) refresh()
   } catch (error) {
-    if (revision !== sessionRevision) return
+    if (revision !== sessionRevision || request !== bookingsRevision || background) return
     if (role === 'sale') announce(error.message, true)
     else {
-      const message = get('operations-message')
+      const message = get(role === 'teacher' ? 'teacher-message' : 'operations-message')
       message.textContent = error.message
       message.classList.add('error')
     }
+  } finally {
+    if (revision === sessionRevision && request === bookingsRevision) loadingBookings = false
   }
 }
 
@@ -837,6 +972,7 @@ function refresh() {
     renderHistory(bookings.filter(booking => !booking.occupied))
   }
   if (role === 'operations') renderOperations(bookings)
+  if (role === 'teacher') renderTeacherCases()
 }
 
 for (const field of [fields.program, fields.teacher, fields.duration]) {
@@ -936,12 +1072,14 @@ login.addEventListener('submit', async (event) => {
 })
 
 async function logout() {
+  const activeRole = role
   try {
     await api('logout', {})
     showRole(null)
     login.elements.code.focus()
   } catch (error) {
-    const message = role === 'sale' ? get('message') : get('operations-account-message')
+    const message = get({sale: 'message', operations: 'operations-account-message', teacher: 'teacher-message'}[activeRole])
+    message.classList.add('error')
     message.textContent = error.message
   }
 }
@@ -949,7 +1087,7 @@ get('logout').addEventListener('click', logout)
 
 window.addEventListener('hashchange', renderView)
 window.addEventListener('focus', () => {
-  loadBookings()
+  if (role !== 'teacher' && (role !== 'operations' || !operationsEditing())) loadBookings()
   loadCapacity()
 })
 get('operations-export').addEventListener('click', async () => {
@@ -992,10 +1130,23 @@ get('operations-export').addEventListener('click', async () => {
 })
 get('status-filter').addEventListener('change', refresh)
 get('operations-search').addEventListener('input', refresh)
+get('teacher-search').addEventListener('input', filterTeacherCases)
+get('teacher-filter').addEventListener('change', filterTeacherCases)
+get('teacher-refresh').addEventListener('click', async () => {
+  if (role !== 'teacher' || get('teacher-cases').querySelector('form[aria-busy=true]')) return
+  const button = get('teacher-refresh')
+  const revision = sessionRevision
+  get('teacher-message').textContent = ''
+  button.disabled = true
+  await loadBookings()
+  if (revision === sessionRevision) button.disabled = false
+})
 get('capacity-day').addEventListener('change', renderCapacity)
 get('capacity-refresh').addEventListener('click', loadCapacity)
 setInterval(() => {
-  if (!document.hidden) loadCapacity()
+  if (document.hidden) return
+  if (role === 'sale' || (role === 'operations' && !get('operations-bookings').hidden)) loadBookings(true)
+  loadCapacity()
 }, 30000)
 api('session').then(session => {
   showRole(session.role)

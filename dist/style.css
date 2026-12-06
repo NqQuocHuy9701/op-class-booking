@@ -533,6 +533,7 @@ main{padding-block:36px 56px}.intro{margin-bottom:26px}h1{font-size:clamp(2rem,5
   cursor: pointer;
 }
 .login-roles label:hover { background: #f5f9ff; }
+.login-roles .login-teacher-role { grid-column: 1 / -1; }
 .login-roles label:has(:checked) { border-color: var(--sale-blue); background: #edf5ff; }
 .login-roles label .sale-icon { color: var(--sale-blue); }
 .login-roles strong { display: block; line-height: 1.2; }
@@ -869,6 +870,56 @@ main{padding-block:36px 56px}.intro{margin-bottom:26px}h1{font-size:clamp(2rem,5
 }
 .sale-history-info summary { cursor: pointer; font-weight: 650; }
 .sale-history-empty { padding: 16px 12px; text-align: center; color: var(--sale-muted); }
+.interview-result {
+  grid-column: 1 / -1;
+  margin-top: 10px;
+  padding: 12px 14px;
+  border: 1px solid #c9dbf6;
+  border-radius: 10px;
+  background: #f2f7ff;
+  color: var(--sale-navy);
+}
+.interview-result h3 { margin: 0; font-size: .95rem; }
+.interview-result p { margin: 6px 0; color: var(--sale-navy); white-space: pre-wrap; overflow-wrap: anywhere; }
+.interview-result small { color: var(--sale-muted); }
+.teacher-cases { display: grid; gap: 10px; }
+.teacher-case { border: 1px solid var(--sale-line); border-radius: 11px; overflow: hidden; }
+.teacher-case summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 58px;
+  padding: 11px 14px;
+  cursor: pointer;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+.teacher-case summary::-webkit-details-marker { display: none; }
+.teacher-case summary::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  margin-bottom: 4px;
+  border-right: 2px solid var(--sale-blue);
+  border-bottom: 2px solid var(--sale-blue);
+  transform: rotate(45deg);
+}
+.teacher-case summary:hover, .teacher-case[open] summary { background: #edf5ff; }
+.teacher-case summary:focus-visible { outline: 2px solid var(--sale-blue); outline-offset: -2px; }
+.teacher-case[open] summary::after { margin: 4px 0 0; transform: rotate(225deg); }
+.teacher-case-appointment, .teacher-case-note, .teacher-case-submitted { color: var(--sale-muted); font-size: .9rem; }
+.teacher-case-status[data-status=pending] { background: #fff2d2; color: #894900; }
+.teacher-case-status[data-status=sent] { background: #deebff; color: #1045af; }
+.teacher-case-content { padding: 15px; border-top: 1px solid var(--sale-line); }
+.teacher-case-note, .teacher-case-submitted { margin: 0 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.teacher-result-form textarea { border-color: var(--sale-line); }
+.teacher-result-form button { margin-top: 10px; }
+.teacher-result-form button:disabled { background: #e1e9f5; color: #445777; }
+@media (max-width: 630px) {
+  .teacher-case summary { grid-template-columns: minmax(0, 1fr) auto auto; gap: 5px 10px; }
+  .teacher-case-appointment { grid-column: 1 / -1; grid-row: 2; }
+}
 .booking-theme :is(button, input, select, textarea, a):focus-visible { outline-color: var(--sale-blue); }
 @media (max-width: 1190px) {
   .sale-slots { grid-template-columns: repeat(4, minmax(0, 1fr)); }

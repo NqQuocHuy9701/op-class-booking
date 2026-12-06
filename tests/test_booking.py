@@ -62,7 +62,10 @@ class BookingFlow(unittest.TestCase):
                             self.ctv if cookie is None else cookie)
 
     def test_ctv_suffix_and_sale_are_separate(self):
-        self.assertEqual(self.request("login", dict(code="Review", role="operations"))[0], 400)
+        rejected = (403, {"error": "Thông tin đăng nhập không hợp lệ."}, "")
+        self.assertEqual(self.request("login", dict(code="Review", role="operations")), rejected)
+        self.assertEqual(self.request("login", dict(code="", role="sale")), rejected)
+        self.assertEqual(self.request("login", dict(code=server.CODES["operations"], role="sale")), rejected)
         self.assertEqual(self.request("slots", cookie=self.ctv)[0], 403)
 
     def test_note_required_and_full_slot(self):

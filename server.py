@@ -33,6 +33,7 @@ SESSIONS = {}
 SESSION_LOCK = Lock()
 STATUSES = {"confirmed", "cancelled", "false", "result_ready"}
 CTV_SUFFIX = "ctvvh"
+LOGIN_ERROR = "Thông tin đăng nhập không hợp lệ."
 
 
 def normalize_code(code):
@@ -271,11 +272,11 @@ class Handler(SimpleHTTPRequestHandler):
             code = body.get("code")
             login_role = body.get("role")
             if login_role not in ("sale", "operations") or not valid_code(code):
-                return self.reply(400, {"error": "Vui lòng nhập Namecode riêng của bạn."})
+                return self.reply(403, {"error": LOGIN_ERROR})
             normalized = normalize_code(code)
             if login_role == "operations":
                 if not normalized.endswith(CTV_SUFFIX) or normalized == CTV_SUFFIX:
-                    return self.reply(400, {"error": f"Nhập Namecode CTV và nối {CTV_SUFFIX} ở cuối."})
+                    return self.reply(403, {"error": LOGIN_ERROR})
                 normalized = normalized.removesuffix(CTV_SUFFIX)
             account = code_key(normalized)
             if SUPABASE:
@@ -297,7 +298,7 @@ class Handler(SimpleHTTPRequestHandler):
                     row = db.execute("SELECT role FROM accounts WHERE code = ?", (account,)).fetchone()
                 accepted = row is not None and row[0] == login_role
             if not accepted:
-                return self.reply(403, {"error": "Namecode này không có quyền vào mục đã chọn."})
+                return self.reply(403, {"error": LOGIN_ERROR})
             token = self.create_session(login_role, account)
             return self.reply(200, {"role": login_role, "canIssueCodes": account == operations_admin()},
                               self.session_cookie(token, SESSION_AGE))
